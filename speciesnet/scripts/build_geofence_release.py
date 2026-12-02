@@ -70,6 +70,20 @@ Additional conventions:
 * Block rules "win" over allow rules.  Taxa that are allowed in the base geofence
   may later get blocked.
 
+Inputs to the release geofence:
+
+* One or more base geofence files (.json).  The original base file
+  (geofence_base.json) can be supplemented by additional base files (e.g.
+  geofence_base_additions_YYYYMMDD.json) that provide rules for taxa that are
+  not present in any other base file.  A taxon may not appear in more than one
+  base file.
+* A synonyms file (.csv), mapping taxon names used in the base files and the
+  fixes file to the names used in the current labels file.
+* A fixes file (.csv), with allow/block rules applied on top of the base rules.
+  Fixes for taxa that are not in the release taxonomy (after applying synonyms)
+  are skipped with a warning, so the same fixes file can be used for model
+  versions with different label sets.
+
 """
 
 from collections import defaultdict
@@ -79,38 +93,45 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from typing import Optional, Union
+from typing import Optional, Sequence, Union
 import uuid
 
 from absl import app
 from absl import flags
 from absl import logging
-import pandas as pd
 import requests
 from tqdm import tqdm
 
 from speciesnet.geofence_utils import should_geofence_animal_classification
 
-_BASE_GEOFENCE_FILE = flags.DEFINE_string(
+_BASE_GEOFENCE_FILES = flags.DEFINE_list(
     "base",
-    "data/geofence_base.json",
-    "Path to the geofence base (.json), used as a starting point for constructing the "
-    "geofence release",
+    [
+        "data/geofence_base.json",
+        "data/geofence_base_additions_20261202.json",
+    ],
+    "Comma-separated list of geofence base files (.json), used as a starting point "
+    "for constructing the geofence release.  A taxon may appear in at most one base "
+    "file.",
+)
+_SYNONYMS_FILE = flags.DEFINE_string(
+    "synonyms",
+    "data/geofence_synonyms.csv",
+    "Path to the taxon synonyms file (.csv), mapping names used in the base "
+    "geofence and fixes files to names used in the labels file.  Pass an empty "
+    "string to disable.",
 )
 _FIXES_FILE = flags.DEFINE_string(
     "fixes",
     "data/geofence_fixes.csv",
     "Path to the geofence fixes (.csv), used to correct mistakes in the geofence base",
 )
-_TRIM_LABEL_LIST = flags.DEFINE_string(
-    "trim",
-    "data/model_package/always_crop_99710272_22x8_v12_epoch_00148.labels.txt",
-    "Path to the labels supported by the model (.txt)",
-)
 _LABELS_FILE = flags.DEFINE_string(
     "labels_file",
     "data/model_package/always_crop_99710272_22x8_v12_epoch_00148.labels.txt",
-    "Path to the list of labels produced by the classifier (.txt)",
+    "Path to the model's labels file (.txt).  Used to generate the taxonomy file "
+    "(with --rebuild_taxonomy_list), to validate the taxonomy file, to propagate "
+    "rules, and to trim the release geofence to the model's labels.",
 )
 _TAXONOMY_FILE = flags.DEFINE_string(
     "taxonomy_file",
@@ -165,6 +186,12 @@ known_duplicate_five_token_strings.add("mammalia;artiodactyla;;;")
 known_duplicate_five_token_strings.add("aves;pelecaniformes;ardeidae;ardea;alba")
 known_duplicate_five_token_strings.add("mammalia;carnivora;mustelidae;;")
 known_duplicate_five_token_strings.add("mammalia;rodentia;cricetidae;;")
+
+# Added for SpeciesNet 4.1: "red brocket" and "northwestern red brocket" both map
+# to Mazama americana.
+known_duplicate_five_token_strings.add(
+    "mammalia;artiodactyla;cervidae;mazama;americana"
+)
 
 # We read parent taxa of the SpeciesNet categories from the Wildlife Insights taxonomy.
 # This is a live taxonomy, so we allow a few hard-coded replacements to help match
@@ -326,7 +353,11 @@ def _is_descendant_taxon(child: str, parent: str) -> bool:
     return child_parts[:parent_depth] == parent_parts[:parent_depth]
 
 
-def validate_fixes_file(fixes_path: StrPath, taxonomy_path: StrPath) -> None:
+def validate_fixes_file(
+    fixes_path: StrPath,
+    taxonomy_path: StrPath,
+    synonyms: Optional[dict[str, str]] = None,
+) -> list[tuple[int, str, str, str, str]]:
     """Validates the structural integrity and internal consistency of a
     geofence fixes CSV before any of its rules are applied to the base
     geofence.
@@ -336,8 +367,12 @@ def validate_fixes_file(fixes_path: StrPath, taxonomy_path: StrPath) -> None:
     enforced:
 
       * Every non-comment, non-blank row has exactly four columns.
-      * Each taxon string is a valid five-token string and appears in
-        the release taxonomy.
+      * Each taxon string is a valid five-token string.
+      * Taxa that are not in the release taxonomy are mapped through
+        [synonyms] if possible; rows whose taxon is still not in the release
+        taxonomy are skipped with a warning (they typically refer to taxa
+        that are not used by the current model).  All remaining checks
+        apply only to rows that are not skipped.
       * Each rule type is "allow" or "block".
       * Country codes are three characters; admin1 codes, when present,
         are two characters.
@@ -351,6 +386,21 @@ def validate_fixes_file(fixes_path: StrPath, taxonomy_path: StrPath) -> None:
         rule instead.
 
     Fails with an AssertionError on the first violation found.
+
+    Args:
+        fixes_path:
+            Filename of the fixes .csv file.
+        taxonomy_path:
+            Filename of the .txt file containing valid taxonomy entries
+            (typically taxonomy_release.txt).
+        synonyms:
+            Optional dict mapping old five-token taxon strings to new five-token
+            taxon strings, typically loaded via load_synonyms.
+
+    Returns:
+        The rules that should be applied, as a list of (line_number, taxon,
+        rule_type, country, admin1_region) tuples, in file order.  Taxon and
+        rule type are lowercase; admin1_region is "" for country-wide rules.
     """
 
     expected_header = ["species", "rule", "country_code", "admin1_region_code"]
@@ -377,6 +427,15 @@ def validate_fixes_file(fixes_path: StrPath, taxonomy_path: StrPath) -> None:
     )
 
     valid_five_token_taxa = set(validate_release_taxonomy(taxonomy_path))
+    if synonyms is None:
+        synonyms = {}
+
+    # Taxa we skipped because they're not in the taxonomy, mapped to the
+    # line numbers where they appear.
+    skipped_taxa: dict[str, list[int]] = defaultdict(list)
+
+    # Taxa we translated via the synonym table, mapped to line numbers.
+    translated_taxa: dict[str, list[int]] = defaultdict(list)
 
     # Validate each data row and collect the rules for cross-row checks.
     rules: list[tuple[int, str, str, str, str]] = []
@@ -396,10 +455,6 @@ def validate_fixes_file(fixes_path: StrPath, taxonomy_path: StrPath) -> None:
         # Catches taxa with empty intermediate tokens (raises ValueError).
         _validate_taxon_string(label)
 
-        assert (
-            label in valid_five_token_taxa
-        ), f"Line {line_num}: taxon `{label}` is not in the taxonomy"
-
         assert rule_type in (
             "allow",
             "block",
@@ -415,7 +470,32 @@ def validate_fixes_file(fixes_path: StrPath, taxonomy_path: StrPath) -> None:
                 f"2 characters"
             )
 
+        # Map taxa that aren't in the taxonomy through the synonym table, and
+        # skip rows that refer to taxa this model doesn't use.
+        if label not in valid_five_token_taxa:
+            if (label in synonyms) and (synonyms[label] in valid_five_token_taxa):
+                translated_taxa[label].append(line_num)
+                label = synonyms[label]
+            else:
+                skipped_taxa[label].append(line_num)
+                continue
+
         rules.append((line_num, label, rule_type, country, state))
+
+    for label, line_nums in translated_taxa.items():
+        print(
+            f"Applying {len(line_nums)} fix row(s) for `{label}` (first at line "
+            f"{line_nums[0]}) to synonym `{synonyms[label]}`"
+        )
+
+    if skipped_taxa:
+        n_skipped_rows = sum(len(v) for v in skipped_taxa.values())
+        print(
+            f"WARNING: skipping {n_skipped_rows} row(s) in the fixes CSV for "
+            f"{len(skipped_taxa)} taxa that are not in the taxonomy:"
+        )
+        for label, line_nums in skipped_taxa.items():
+            print(f"  {label} ({len(line_nums)} row(s), first at line {line_nums[0]})")
 
     # No literally identical rules.
     seen: dict[tuple[str, str, str, str], int] = {}
@@ -503,6 +583,8 @@ def validate_fixes_file(fixes_path: StrPath, taxonomy_path: StrPath) -> None:
                 f"{[s for _, s in ss_entries]}); the country-wide row "
                 f"supersedes the state-specific ones at apply time"
             )
+
+    return rules
 
 
 def validate_geofence(
@@ -632,8 +714,145 @@ def load_geofence_base(path: StrPath) -> dict[str, dict]:
     return data
 
 
+def load_geofence_bases(paths: Sequence[StrPath]) -> dict[str, dict]:
+    """Loads and merges one or more base geofence .json files.
+
+    Each file is loaded via load_geofence_base.  Base files are meant to be
+    complementary (e.g. an original base file plus files that add rules for
+    taxa that were not in the original), so a taxon that appears in more than
+    one file is an error.
+
+    Args:
+        paths:
+            List of base geofence .json files.
+
+    Returns:
+        A global geofencing dict.  See module header for format information.
+    """
+
+    assert len(paths) > 0, "At least one base geofence file is required"
+
+    merged: dict[str, dict] = {}
+    taxon_to_source: dict[str, StrPath] = {}
+
+    for path in paths:
+        data = load_geofence_base(path)
+        print(f"Loaded {len(data)} taxa from base geofence file {path}")
+        for label, rules in data.items():
+            if label in merged:
+                raise ValueError(
+                    f"Taxon `{label}` appears in multiple base geofence files: "
+                    f"{taxon_to_source[label]}, {path}"
+                )
+            merged[label] = rules
+            taxon_to_source[label] = path
+
+    return merged
+
+
+def load_synonyms(path: Optional[StrPath]) -> dict[str, str]:
+    """Loads a taxon synonyms .csv file, with columns "old_taxon" and
+    "new_taxon" (five-token taxon strings).  Blank lines and lines starting
+    with "#" are ignored.
+
+    Args:
+        path:
+            Filename of the synonyms .csv file.  If None or empty, returns
+            an empty dict.
+
+    Returns:
+        A dict mapping old five-token taxon strings to new five-token taxon
+        strings.
+    """
+
+    if not path:
+        return {}
+
+    with open(path, "r", encoding="utf-8", newline="") as fp:
+        rows = [
+            row
+            for row in csv.reader(fp)
+            if row and any(cell != "" for cell in row) and not row[0].startswith("#")
+        ]
+
+    expected_header = ["old_taxon", "new_taxon"]
+    assert (
+        rows and rows[0] == expected_header
+    ), f"Synonyms CSV `{path}` should start with header {expected_header}"
+
+    synonyms: dict[str, str] = {}
+    for row in rows[1:]:
+        assert len(row) == 2, f"Invalid row in synonyms CSV `{path}`: {row}"
+        old_taxon = row[0].strip().lower()
+        new_taxon = row[1].strip().lower()
+        for taxon in (old_taxon, new_taxon):
+            assert (
+                len(taxon.split(";")) == 5
+            ), f"Synonyms CSV `{path}`: `{taxon}` is not a five-token taxon string"
+            _validate_taxon_string(taxon)
+        assert (
+            old_taxon != new_taxon
+        ), f"Synonyms CSV `{path}`: {old_taxon} maps to itself"
+        assert (
+            old_taxon not in synonyms
+        ), f"Synonyms CSV `{path}`: `{old_taxon}` appears more than once"
+        synonyms[old_taxon] = new_taxon
+
+    # Don't allow chains (a -> b -> c); they're almost certainly a mistake.
+    for old_taxon, new_taxon in synonyms.items():
+        assert new_taxon not in synonyms, (
+            f"Synonyms CSV `{path}`: `{new_taxon}` is both a new name (for "
+            f"`{old_taxon}`) and an old name"
+        )
+
+    return synonyms
+
+
+def apply_synonyms_to_geofence_base(
+    geofence_base: dict[str, dict], synonyms: dict[str, str]
+) -> dict[str, dict]:
+    """For each (old, new) synonym pair, copies the base rules for [old] to
+    [new], if [old] has base rules and [new] does not.  The rules for [old]
+    are retained (they're typically removed later by trim_to_supported_labels).
+
+    Args:
+        geofence_base:
+            A global geofencing dict, typically loaded via load_geofence_bases.
+        synonyms:
+            A dict mapping old five-token taxon strings to new five-token taxon
+            strings, typically loaded via load_synonyms.
+
+    Returns:
+        An updated global geofencing dict.  Does not modify [geofence_base] in
+        place.
+    """
+
+    geofence = copy.deepcopy(geofence_base)
+
+    for old_taxon, new_taxon in synonyms.items():
+        if old_taxon not in geofence_base:
+            print(
+                f"WARNING: synonym source `{old_taxon}` is not in the base "
+                f"geofence, ignoring"
+            )
+            continue
+        if new_taxon in geofence_base:
+            print(
+                f"WARNING: synonym target `{new_taxon}` already has base rules, "
+                f"not copying rules from `{old_taxon}`"
+            )
+            continue
+        print(f"Copying base rules from `{old_taxon}` to `{new_taxon}`")
+        geofence[new_taxon] = copy.deepcopy(geofence_base[old_taxon])
+
+    return geofence
+
+
 def fix_geofence_base(
-    geofence_base: dict[str, dict], fixes_path: StrPath, taxonomy_path: StrPath
+    geofence_base: dict[str, dict],
+    fixes_path: StrPath,
+    taxonomy_path: StrPath,
+    synonyms: Optional[dict[str, str]] = None,
 ) -> dict[str, dict]:
     """Applies the changes specified in a geofence fixes .csv file
     to the base global geofencing dict, returning an updated global geofencing
@@ -648,37 +867,24 @@ def fix_geofence_base(
         taxonomy_path:
             Filename of the .txt file containing valid taxonomy entries
             (typically taxonomy_release.txt).
+        synonyms:
+            Optional dict mapping old five-token taxon strings to new five-token
+            taxon strings, used to translate taxa in the fixes file that are not
+            in the taxonomy.  See validate_fixes_file.
 
     Returns:
         An updated global geofencing dict.
     """
 
     # Confirm the fixes CSV is structurally sound and internally consistent
-    # before we apply any of its rules.  See validate_fixes_file for the
-    # specific checks; failures raise AssertionError.
-    validate_fixes_file(fixes_path, taxonomy_path)
+    # before we apply any of its rules, and get the list of rules that apply
+    # to this taxonomy.  See validate_fixes_file for the specific checks;
+    # failures raise AssertionError.
+    fixes = validate_fixes_file(fixes_path, taxonomy_path, synonyms)
 
     geofence = copy.deepcopy(geofence_base)
 
-    # Read the list of valid taxa
-    valid_five_token_taxa = set(validate_release_taxonomy(taxonomy_path))
-
-    fixes = pd.read_csv(fixes_path, keep_default_na=False, comment="#")
-    for idx, fix in fixes.iterrows():
-        label = fix["species"].lower()
-        assert label in valid_five_token_taxa, f"Invalid taxon in fixes file: {label}"
-        label_parts = label.split(";")
-        if len(label_parts) != 5:
-            raise ValueError("Fixes should always use five-token taxon strings")
-        rule = fix["rule"].lower()
-        if rule not in {"allow", "block"}:
-            raise ValueError(
-                "Rule types should be either `allow` or `block`. "
-                f"Please correct rule #{idx + 1}:\n{fix}"
-            )
-
-        country = fix["country_code"]
-        state = fix["admin1_region_code"]
+    for _, label, rule, country, state in fixes:
 
         # Snapshot the prior allow/block lists for this (taxon, country)
         # so we can emit warnings when a country-wide row overwrites a
@@ -1411,12 +1617,15 @@ def main(argv: list[str]) -> None:
         )
 
     print("Validating taxonomy file")
-    validate_release_taxonomy(_TAXONOMY_FILE.value, _TRIM_LABEL_LIST.value)
+    validate_release_taxonomy(_TAXONOMY_FILE.value, _LABELS_FILE.value)
 
     # Validate the base geofence
     print("Validating base geofence")
-    geofence_base = load_geofence_base(_BASE_GEOFENCE_FILE.value)
+    geofence_base = load_geofence_bases(_BASE_GEOFENCE_FILES.value)
     validate_geofence(geofence_base, None)
+
+    synonyms = load_synonyms(_SYNONYMS_FILE.value)
+    print(f"Loaded {len(synonyms)} synonyms")
 
     if not _UPDATE_GEOFENCE.value:
 
@@ -1424,16 +1633,18 @@ def main(argv: list[str]) -> None:
 
     else:
 
+        geofence_base = apply_synonyms_to_geofence_base(geofence_base, synonyms)
         geofence_release = fix_geofence_base(
             geofence_base=geofence_base,
             fixes_path=_FIXES_FILE.value,
             taxonomy_path=_TAXONOMY_FILE.value,
+            synonyms=synonyms,
         )
         geofence_release = propagate_rules(
-            geofence=geofence_release, labels_path=_TRIM_LABEL_LIST.value
+            geofence=geofence_release, labels_path=_LABELS_FILE.value
         )
         geofence_release = trim_to_supported_labels(
-            geofence=geofence_release, labels_path=_TRIM_LABEL_LIST.value
+            geofence=geofence_release, labels_path=_LABELS_FILE.value
         )
 
         assert validate_geofence(
