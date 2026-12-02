@@ -1,0 +1,223 @@
+{
+    "amphibia;anura;limnodynastidae;neobatrachus;sudelli": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "amphibia;anura;pelodryadidae;litoria;caerulea": {
+        "allow": {
+            "AUS": [],
+            "IDN": [],
+            "PNG": []
+        }
+    },
+    "amphibia;anura;pelodryadidae;litoria;rubella": {
+        "allow": {
+            "AUS": [],
+            "IDN": [],
+            "PNG": []
+        }
+    },
+    "mammalia;carnivora;felidae;leopardus;pardinoides": {
+        "allow": {
+            "ARG": [],
+            "BOL": [],
+            "COL": [],
+            "CRI": [],
+            "ECU": [],
+            "PAN": [],
+            "PER": [],
+            "VEN": []
+        }
+    },
+    "mammalia;rodentia;sciuridae;sciurus;carolinensis or niger": {
+        "allow": {
+            "CAN": [],
+            "GBR": [],
+            "ITA": [],
+            "MEX": [],
+            "POL": [],
+            "USA": [
+                "AL",
+                "AR",
+                "CO",
+                "CT",
+                "DC",
+                "DE",
+                "FL",
+                "GA",
+                "IA",
+                "IL",
+                "IN",
+                "KS",
+                "KY",
+                "LA",
+                "MA",
+                "MD",
+                "ME",
+                "MI",
+                "MN",
+                "MO",
+                "MS",
+                "MT",
+                "NC",
+                "ND",
+                "NE",
+                "NH",
+                "NJ",
+                "NM",
+                "NY",
+                "OH",
+                "OK",
+                "PA",
+                "RI",
+                "SC",
+                "SD",
+                "TN",
+                "TX",
+                "VA",
+                "VT",
+                "WI",
+                "WV"
+            ]
+        }
+    },
+    "mammalia;rodentia;sciuridae;tamiasciurus;fremonti": {
+        "allow": {
+            "USA": [
+                "AZ",
+                "CO",
+                "NM",
+                "UT",
+                "WY"
+            ]
+        }
+    },
+    "reptilia;crocodylia;alligatoridae;paleosuchus;palpebrosus": {
+        "allow": {
+            "BOL": [],
+            "BRA": [],
+            "COL": [],
+            "ECU": [],
+            "GUF": [],
+            "GUY": [],
+            "PER": [],
+            "PRY": [],
+            "SUR": [],
+            "TTO": [],
+            "VEN": []
+        }
+    },
+    "reptilia;crocodylia;alligatoridae;paleosuchus;trigonatus": {
+        "allow": {
+            "BOL": [],
+            "BRA": [],
+            "COL": [],
+            "ECU": [],
+            "GUF": [],
+            "GUY": [],
+            "PER": [],
+            "SUR": [],
+            "VEN": []
+        }
+    },
+    "reptilia;squamata;agamidae;ctenophorus;nuchalis": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;diplodactylidae;lucasium;byrnei": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;diplodactylidae;lucasium;steindachneri": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;diplodactylidae;rhynchoedura;angusta": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;diplodactylidae;strophurus;intermedius": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;elapidae;pseudonaja;aspidorhyncha": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;gekkonidae;gehyra;versicolor": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;gekkonidae;heteronotia;binoei": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;scincidae;acritoscincus;duperreyi": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;scincidae;ctenotus;leonhardii": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;scincidae;ctenotus;regius": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;scincidae;ctenotus;schomburgkii": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;scincidae;ctenotus;strauchii": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;scincidae;menetia;greyii": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;scincidae;morethia;boulengeri": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;varanidae;varanus;indicus": {
+        "allow": {
+            "AUS": [],
+            "FSM": [],
+            "GUM": [],
+            "IDN": [],
+            "MHL": [],
+            "MNP": [],
+            "PLW": [],
+            "PNG": [],
+            "SLB": []
+        }
+    },
+    "reptilia;testudines;emydidae;actinemys;marmorata": {
+        "allow": {
+            "MEX": [],
+            "USA": [
+                "CA",
+                "NV",
+                "OR",
+                "WA"
+            ]
+        }
+    }
+}

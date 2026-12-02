@@ -4109,7 +4109,7 @@ aves;passeriformes;pellorneidae;turdinus;,block,ZAF,
 aves;passeriformes;pellorneidae;turdinus;,block,ZMB,
 aves;passeriformes;pellorneidae;turdinus;,block,ZWE,
 
-# Block the White-vented shama in every country other than the Philippines. Block the genus kittacincla in every country not in Asia (in this case, 'Asia' doesn't include Russia, i.e., block in Russia).
+# Block the White-vented shama in every country other than the Philippines. Block the genus kittacincla in every country not in Asia (in this case, 'Asia' doesn't include Russia, i.e., block in Russia). The genus is not blocked in the USA, where the White-rumped shama (kittacincla malabarica in the 4.1 labels) is established in Hawaii.
 aves;passeriformes;muscicapidae;kittacincla;nigra,block,ABW,
 aves;passeriformes;muscicapidae;kittacincla;nigra,block,AFG,
 aves;passeriformes;muscicapidae;kittacincla;nigra,block,AGO,
@@ -4544,7 +4544,6 @@ aves;passeriformes;muscicapidae;kittacincla;,block,UGA,
 aves;passeriformes;muscicapidae;kittacincla;,block,UKR,
 aves;passeriformes;muscicapidae;kittacincla;,block,UMI,
 aves;passeriformes;muscicapidae;kittacincla;,block,URY,
-aves;passeriformes;muscicapidae;kittacincla;,block,USA,
 aves;passeriformes;muscicapidae;kittacincla;,block,VAT,
 aves;passeriformes;muscicapidae;kittacincla;,block,VCT,
 aves;passeriformes;muscicapidae;kittacincla;,block,VEN,

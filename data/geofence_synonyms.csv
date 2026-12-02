@@ -1,0 +1,22 @@
+old_taxon,new_taxon
+
+# Taxon renames between the names used in the base geofence file(s) and the
+# names used in the current model's labels file.  When building the release
+# geofence, base rules for [old_taxon] are copied to [new_taxon] (if [new_taxon]
+# doesn't already have base rules), and rows in the fixes file that refer to
+# [old_taxon] are applied to [new_taxon] when [old_taxon] is not in the release
+# taxonomy.
+#
+# Use this only for pure renames (same concept, new name).  For splits, where
+# the new taxon covers a subset of the old taxon's range, add new rules to a
+# base additions file instead.
+
+# Renames between the 4.0 and 4.1 labels files (matched by GUID)
+mammalia;diprotodontia;macropodidae;macropus;agilis,mammalia;diprotodontia;macropodidae;notamacropus;agilis
+mammalia;diprotodontia;macropodidae;macropus;dorsalis,mammalia;diprotodontia;macropodidae;notamacropus;dorsalis
+mammalia;diprotodontia;macropodidae;macropus;rufogriseus,mammalia;diprotodontia;macropodidae;notamacropus;rufogriseus
+mammalia;carnivora;mustelidae;mustela;frenata,mammalia;carnivora;mustelidae;neogale;frenata
+mammalia;carnivora;felidae;felis;silvestris lybica,mammalia;carnivora;felidae;felis;lybica
+mammalia;artiodactyla;cervidae;mazama;gouazoubira,mammalia;artiodactyla;cervidae;subulo;gouazoubira
+mammalia;artiodactyla;tayassuidae;pecari;tajacu,mammalia;artiodactyla;tayassuidae;dicotyles;tajacu
+aves;passeriformes;muscicapidae;copsychus;malabaricus,aves;passeriformes;muscicapidae;kittacincla;malabarica
