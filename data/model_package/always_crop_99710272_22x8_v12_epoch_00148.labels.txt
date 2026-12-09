@@ -57,7 +57,7 @@ ec22a7f5-cff2-4458-afb9-d3c805cf394f;aves;passeriformes;mimidae;mimus;saturninus
 8d3957d7-0150-4d46-9a8b-c7278d9d0b9d;aves;gruiformes;psophiidae;psophia;obscura;black-winged trumpeter
 6608b0b3-7a77-4f54-abd1-33f760ed638b;aves;gruiformes;rallidae;dryolimnas;cuvieri;white-throated rail
 308c4f30-a4c5-42bd-87f4-fa7932ac2b17;mammalia;artiodactyla;tragulidae;moschiola;indica;indian chevrotain
-f8bdec5f-ae9a-410a-a9b7-a4c5e17ee3f3;mammalia;rodentia;muridae;hylomyscus;stella;
+f8bdec5f-ae9a-410a-a9b7-a4c5e17ee3f3;mammalia;rodentia;muridae;hylomyscus;stella;stella wood mouse
 c36a1356-00ec-4b63-b0ab-555543ad6c14;mammalia;primates;cebidae;cebus;;cebus species
 b83fd90b-0792-492c-97c8-c599d5a9f75b;mammalia;dasyuromorphia;dasyuridae;sminthopsis;fuliginosus;sooty dunnart
 669beac3-35dd-4da9-97eb-b038e42d513a;mammalia;rodentia;cricetidae;myodes;;myodes species
@@ -343,7 +343,7 @@ f48771e0-8cce-40bd-97ef-c13315cfaa0a;aves;accipitriformes;accipitridae;circus;cy
 8462836a-bd23-4c8e-8fe7-10003de2eca7;aves;accipitriformes;accipitridae;aquila;nipalensis;steppe eagle
 9b206ef1-5917-490a-af46-f8e3f9fc1c33;aves;charadriiformes;laridae;larus;smithsonianus;american herring gull
 ac428308-7cbc-4c7e-939d-1fbfffe09298;aves;cathartiformes;cathartidae;sarcoramphus;papa;king vulture
-309d9ea3-b26c-422d-9bff-9de6f54e7e7c;aves;passeriformes;pycnonotidae;alophoixus;bres;
+309d9ea3-b26c-422d-9bff-9de6f54e7e7c;aves;passeriformes;pycnonotidae;alophoixus;bres;brown-cheeked bulbul
 e6e346f9-0203-4ff9-a2d2-23e3054ed9ec;mammalia;rodentia;caviidae;cavia;tschudii;montane guinea pig
 a138523e-ddf5-402a-bc10-f1b71d1fca19;reptilia;squamata;elapidae;pseudechis;porphyriacus;red-bellied black snake
 0b8614d8-4a7c-4e17-86b1-cda5c89cae54;aves;accipitriformes;accipitridae;hamirostra;melanosternon;black-breasted buzzard
@@ -1471,7 +1471,7 @@ b2970a27-4413-4b99-b777-29f0b56632a0;aves;coraciiformes;alcedinidae;dacelo;novae
 5d29453f-c992-434c-acc0-5138ecf1319e;mammalia;rodentia;muridae;pseudomys;hermannsburgensis;sandy inland mouse
 16698525-37b3-4726-ac28-fc1b0fb5ff9b;mammalia;primates;atelidae;alouatta;;alouatta species
 2004c0b5-c89a-48a6-a9b8-7361ce5b2ccc;aves;columbiformes;columbidae;patagioenas;cayennensis;pale-vented pigeon
-d18b7be5-107b-4524-af7c-f222ee8b312a;aves;galliformes;phasianidae;lophura;inornata;
+d18b7be5-107b-4524-af7c-f222ee8b312a;aves;galliformes;phasianidae;lophura;inornata;salvadori's pheasant
 5be8d786-dfe5-4474-849b-e6f7458dd3b1;aves;passeriformes;muscicapidae;myophonus;melanurus;shiny whistling-thrush
 5fc0ec72-b6a6-4b00-aff0-a40d05c9364c;aves;falconiformes;falconidae;micrastur;buckleyi;buckley's forest-falcon
 f57d9b34-0a5b-416d-95b9-6cbef0376791;aves;passeriformes;tyrannidae;knipolegus;;knipolegus species
@@ -1951,7 +1951,7 @@ a7aad84b-93c3-495c-a1ba-f2bd0a1f3982;aves;anseriformes;anatidae;spatula;rhynchot
 65731471-e23f-42b1-b38c-a567d06e2a0b;aves;passeriformes;sittidae;sitta;carolinensis;white-breasted nuthatch
 b1e08fbb-d8b6-47b1-8559-a39c73f1f0ae;mammalia;perissodactyla;equidae;equus;mulus;domestic mule
 70fbdb0f-44fd-4b67-b814-510baca9e9a0;aves;passeriformes;ptilonorhynchidae;ptilonorhynchus;violaceus;satin bowerbird
-77c2a8ff-2583-4ff6-942d-4753ba6af83b;aves;struthioniformes;tinamidae;crypturellus;cinnamomeus;
+77c2a8ff-2583-4ff6-942d-4753ba6af83b;aves;struthioniformes;tinamidae;crypturellus;cinnamomeus;thicket tinamou
 f0f6226d-41ff-4d26-b396-c75e44ede4ee;aves;galliformes;phasianidae;crossoptilon;crossoptilon;white eared-pheasant
 b867c6b1-6391-42a2-87d9-094de260a70a;mammalia;diprotodontia;macropodidae;macropus;eugenii;tammar wallaby
 5feae9b9-02b6-4d4e-8a88-5e4da1693fcd;aves;passeriformes;icteridae;quiscalus;mexicanus;great-tailed grackle

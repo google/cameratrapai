@@ -165,6 +165,24 @@
             "AUS": []
         }
     },
+    "reptilia;squamata;helodermatidae;heloderma;horridum": {
+        "allow": {
+            "GTM": [],
+            "MEX": []
+        }
+    },
+    "reptilia;squamata;helodermatidae;heloderma;suspectum": {
+        "allow": {
+            "MEX": [],
+            "USA": [
+                "AZ",
+                "CA",
+                "NM",
+                "NV",
+                "UT"
+            ]
+        }
+    },
     "reptilia;squamata;scincidae;acritoscincus;duperreyi": {
         "allow": {
             "AUS": []
