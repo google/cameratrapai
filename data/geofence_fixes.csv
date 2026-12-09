@@ -18978,3 +18978,12 @@ mammalia;carnivora;mustelidae;gulo;gulo,allow,USA,MT
 mammalia;carnivora;mustelidae;gulo;gulo,allow,USA,CO
 mammalia;carnivora;mustelidae;gulo;gulo,allow,USA,WY
 mammalia;carnivora;mustelidae;gulo;gulo,allow,USA,UT
+
+# Family-level blocks on herpestidae and leiotrichidae (and the genus garrulax) in the US
+# also block species that are established in Hawaii.  These allow rules are exceptions
+# to those ancestor blocks.
+mammalia;carnivora;herpestidae;urva;auropunctata,allow,USA,HI
+aves;passeriformes;leiotrichidae;garrulax;canorus,allow,USA,HI
+aves;passeriformes;leiotrichidae;garrulax;leucolophus,allow,USA,HI
+aves;passeriformes;leiotrichidae;garrulax;pectoralis,allow,USA,HI
+aves;passeriformes;leiotrichidae;leiothrix;lutea,allow,USA,HI

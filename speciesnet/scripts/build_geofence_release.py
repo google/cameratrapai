@@ -153,6 +153,11 @@ _UPDATE_GEOFENCE = flags.DEFINE_bool(
     True,
     "Whether to update the geofence",
 )
+_VERBOSE = flags.DEFINE_bool(
+    "verbose",
+    False,
+    "Enable additional debug output",
+)
 
 # Handy type alias.
 StrPath = Union[str, Path]
@@ -191,6 +196,13 @@ known_duplicate_five_token_strings.add("mammalia;rodentia;cricetidae;;")
 # to Mazama americana.
 known_duplicate_five_token_strings.add(
     "mammalia;artiodactyla;cervidae;mazama;americana"
+)
+
+# Added for SpeciesNet 4.1: the model has separate outputs for the old
+# (Phalacrocorax auritus) and new (Nannopterum auritum) names for the double-crested
+# cormorant; both are mapped to the new name, with different GUIDs.
+known_duplicate_five_token_strings.add(
+    "aves;suliformes;phalacrocoracidae;nannopterum;auritum"
 )
 
 # We read parent taxa of the SpeciesNet categories from the Wildlife Insights taxonomy.
@@ -321,6 +333,36 @@ def _generate_parent_taxon_strings(s):
     return output_strings
 
 
+def _generic_common_name(five_token_taxon_string: str) -> str:
+    """Generates a placeholder common name for a taxon that has no common name.
+
+    By convention, genus-level taxa are named "[genus] species" (e.g. "felis
+    species"), and taxa at higher levels are named "[taxon] [level]" (e.g.
+    "felidae family").  Species-level taxa are named "[genus] [species]".
+
+    Args:
+        five_token_taxon_string: a five-token taxon string, e.g. "mammalia;carnivora;felidae;;"
+
+    Returns:
+        A generic common name, e.g. "felidae family".
+    """
+
+    tokens = five_token_taxon_string.split(";")
+    assert len(tokens) == 5, f"Illegal taxon string {five_token_taxon_string}"
+    class_name, order, family, genus, species = tokens
+    if len(species) > 0:
+        return f"{genus} {species}"
+    if len(genus) > 0:
+        return f"{genus} species"
+    if len(family) > 0:
+        return f"{family} family"
+    if len(order) > 0:
+        return f"{order} order"
+    if len(class_name) > 0:
+        return f"{class_name} class"
+    raise ValueError(f"Cannot generate a common name for {five_token_taxon_string}")
+
+
 def _is_descendant_taxon(child: str, parent: str) -> bool:
     """Returns True iff [child] is a strict taxonomic descendant of [parent]
     in five-token semicolon-delimited taxonomy strings.  Both inputs must
@@ -378,9 +420,12 @@ def validate_fixes_file(
         are two characters.
       * No two rows are literally identical.
       * No row directly conflicts with another -- specifically, no allow
-        row is "covered" by a block row on the same taxon or any ancestor
-        taxon at a wider-or-equal scope in the same country.  (Covered
-        means: block has empty admin1, or its admin1 matches the allow's.)
+        row is "covered" by a block row on the same taxon at a
+        wider-or-equal scope in the same country.  (Covered means: block
+        has empty admin1, or its admin1 matches the allow's.)  An allow row
+        covered by a block row on an ancestor taxon is an exception, not a
+        conflict (see apply_allow_exceptions); state-level exceptions to a
+        country-wide ancestor block are only supported for the USA.
       * No (taxon, rule_type, USA) group enumerates all 50 US states;
         the user should collapse those rows into a single country-wide
         rule instead.
@@ -507,11 +552,18 @@ def validate_fixes_file(
         )
         seen[key] = line_num
 
-    # Direct conflicts: an allow row is "covered" by a block row whose
-    # taxon is the same or an ancestor in the same country, where the
-    # block's scope is wider-or-equal to the allow's:
+    # Direct conflicts: an allow row is "covered" by a block row on the
+    # same taxon in the same country, where the block's scope is
+    # wider-or-equal to the allow's:
     #   - block admin1 is empty (country-wide), OR
     #   - block admin1 equals the allow's admin1.
+    #
+    # An allow row that is covered by a block row on an *ancestor* taxon is
+    # not a conflict; it's an exception (e.g. "block the family herpestidae
+    # in the USA, but allow the small Indian mongoose in Hawaii").  See
+    # apply_allow_exceptions.  The only exception we can't represent is a
+    # state-level exception to a country-wide block outside the USA, because
+    # we only know the full list of admin1 regions for the USA.
     blocks = [(l, t, c, s) for l, t, r, c, s in rules if r == "block"]
     allows = [(l, t, c, s) for l, t, r, c, s in rules if r == "allow"]
 
@@ -519,14 +571,28 @@ def validate_fixes_file(
         for b_line, b_taxon, b_country, b_state in blocks:
             if a_country != b_country:
                 continue
-            if a_taxon != b_taxon and not _is_descendant_taxon(a_taxon, b_taxon):
+            if not (b_state == "" or b_state == a_state):
                 continue
-            if b_state == "" or b_state == a_state:
+            if a_taxon == b_taxon:
                 assert False, (
                     f"Conflicting rules in fixes CSV: allow on line "
                     f"{a_line} (`{a_taxon},allow,{a_country},{a_state}`) "
                     f"is covered by block on line {b_line} "
                     f"(`{b_taxon},block,{b_country},{b_state}`)"
+                )
+            if _is_descendant_taxon(a_taxon, b_taxon):
+                assert (b_state != "") or (a_state == "") or (a_country == "USA"), (
+                    f"Unsupported exception in fixes CSV: state-level allow on "
+                    f"line {a_line} (`{a_taxon},allow,{a_country},{a_state}`) "
+                    f"is an exception to a country-wide block on ancestor taxon "
+                    f"on line {b_line} (`{b_taxon},block,{b_country},`); "
+                    f"state-level exceptions are only supported for the USA"
+                )
+                print(
+                    f"Allow on line {a_line} (`{a_taxon},allow,{a_country},"
+                    f"{a_state}`) is an exception to the block on ancestor "
+                    f"taxon on line {b_line} (`{b_taxon},block,{b_country},"
+                    f"{b_state}`)"
                 )
 
     # No (taxon, rule_type, USA) group should enumerate all 50 US states.
@@ -853,6 +919,7 @@ def fix_geofence_base(
     fixes_path: StrPath,
     taxonomy_path: StrPath,
     synonyms: Optional[dict[str, str]] = None,
+    validated_fixes: Optional[list[tuple[int, str, str, str, str]]] = None,
 ) -> dict[str, dict]:
     """Applies the changes specified in a geofence fixes .csv file
     to the base global geofencing dict, returning an updated global geofencing
@@ -871,6 +938,9 @@ def fix_geofence_base(
             Optional dict mapping old five-token taxon strings to new five-token
             taxon strings, used to translate taxa in the fixes file that are not
             in the taxonomy.  See validate_fixes_file.
+        validated_fixes:
+            Optional list of rules previously returned by validate_fixes_file
+            for this fixes file; if None, the fixes file is validated here.
 
     Returns:
         An updated global geofencing dict.
@@ -880,7 +950,10 @@ def fix_geofence_base(
     # before we apply any of its rules, and get the list of rules that apply
     # to this taxonomy.  See validate_fixes_file for the specific checks;
     # failures raise AssertionError.
-    fixes = validate_fixes_file(fixes_path, taxonomy_path, synonyms)
+    if validated_fixes is not None:
+        fixes = validated_fixes
+    else:
+        fixes = validate_fixes_file(fixes_path, taxonomy_path, synonyms)
 
     geofence = copy.deepcopy(geofence_base)
 
@@ -1030,11 +1103,11 @@ def propagate_rules(geofence: dict[str, dict], labels_path: str) -> dict[str, di
             )
 
             # By convention, create an allow rule for all parent taxa, even if
-            # we're about adding a block rule for the child taxon.
+            # we're about to add a block rule for the child taxon.
             if new_label not in new_geofence:
                 new_geofence[new_label] = {"allow": {}}
 
-            # Country-wide "allow" rules at species level get propagated directly, but
+            # Country-wide "allow" rules at species level get propagated up directly, but
             # regional "allow" rules become country-wide "allow" rules at genus level
             # and above.
             if "allow" in rule:
@@ -1145,11 +1218,12 @@ def propagate_rules(geofence: dict[str, dict], labels_path: str) -> dict[str, di
             # is a taxonomic child of "taxon_with_block_rule".
             if label.startswith(taxon_prefix):
 
-                print(
-                    "Adding block rule to {} because of parent {}".format(
-                        label, taxon_with_block_rule
+                if _VERBOSE.value:
+                    print(
+                        "Adding block rule to {} because of parent {}".format(
+                            label, taxon_with_block_rule
+                        )
                     )
-                )
 
                 if label not in new_block_rules:
                     new_block_rules[label] = {}
@@ -1178,6 +1252,139 @@ def propagate_rules(geofence: dict[str, dict], labels_path: str) -> dict[str, di
     return new_geofence
 
 
+def apply_allow_exceptions(
+    geofence: dict[str, dict],
+    validated_fixes: list[tuple[int, str, str, str, str]],
+) -> dict[str, dict]:
+    """Applies "allow" rows from the fixes file as exceptions to block rules.
+
+    Block rules propagate down the taxonomy (see propagate_rules), so a block
+    rule on a family applies to every species in that family.  An explicit
+    "allow" row in the fixes file for taxon X in region R removes R from the
+    block rules (whether inherited or not) of X and of all of X's ancestors.
+    Ancestors are included because allow rules propagate up: if a species is
+    allowed somewhere, a prediction that rolls up to its genus or family should
+    also be allowed there.  Because this runs after block rules have been
+    propagated, X's siblings are not affected; they still inherit the
+    ancestor's block.
+
+    This does not affect X's descendants; to make an exception for several
+    species, list each of them in the fixes file.
+
+    Args:
+        geofence: global geofencing dict, after propagate_rules.
+        validated_fixes: rules returned by validate_fixes_file.
+
+    Returns:
+        Global geofencing dict.  Does not modify "geofence" in place.
+    """
+
+    geofence = copy.deepcopy(geofence)
+    all_us_regions = sorted(us_state_codes | {"DC"})
+
+    for line_num, taxon, rule_type, country, state in validated_fixes:
+        if rule_type != "allow":
+            continue
+        for affected_taxon in [taxon] + _generate_parent_taxon_strings(taxon):
+            if affected_taxon not in geofence:
+                continue
+            block = geofence[affected_taxon].get("block")
+            if not block or country not in block:
+                continue
+            blocked_regions = block[country]
+            if not state:
+                # Country-wide exception: remove the whole country from the
+                # block list.
+                new_blocked_regions = None
+            else:
+                if not blocked_regions:
+                    # A state-level exception to a country-wide block: block
+                    # every other state.  validate_fixes_file guarantees that
+                    # this only happens for the USA.
+                    assert (
+                        country == "USA"
+                    ), f"Line {line_num}: state-level exceptions are only supported for the USA"
+                    blocked_regions = all_us_regions
+                new_blocked_regions = [s for s in blocked_regions if s != state]
+                if len(new_blocked_regions) == 0:
+                    new_blocked_regions = None
+                elif new_blocked_regions == block[country]:
+                    continue
+            print(
+                f"Exception from line {line_num} (`{taxon},allow,{country},"
+                f"{state}`): removing {country}{'/' + state if state else ''} "
+                f"from block rules for {affected_taxon}"
+            )
+            if new_blocked_regions is None:
+                del block[country]
+            else:
+                block[country] = new_blocked_regions
+            if len(block) == 0:
+                del geofence[affected_taxon]["block"]
+
+    return geofence
+
+
+def _validate_label_lines(lines: list[str], labels_path: StrPath) -> None:
+    """Raise an error if a labels file contains malformed or duplicate lines.
+
+    Specifically, every line must be a seven-token string with a non-empty
+    common name, and no line may appear more than once.  Two model outputs may
+    legitimately share a five-token taxon string (see
+    known_duplicate_five_token_strings), but they should never be
+    byte-identical; such outputs should have different GUIDs.
+
+    Args:
+        lines: the (stripped) lines of the labels file.
+        labels_path: the path the lines were read from, used for error reporting.
+
+    Raises:
+        ValueError: if any line is malformed, is missing a common name, or
+            appears more than once.
+    """
+
+    malformed_lines = []
+    lines_without_common_names = []
+    for i_line, line in enumerate(lines):
+        tokens = line.split(";")
+        if len(tokens) != 7:
+            malformed_lines.append(f"line {i_line + 1}: {line}")
+        elif len(tokens[6].strip()) == 0:
+            lines_without_common_names.append(f"line {i_line + 1}: {line}")
+    if len(malformed_lines) > 0:
+        raise ValueError(
+            "{} line(s) in labels file {} do not have seven tokens:\n{}".format(
+                len(malformed_lines), labels_path, "\n".join(malformed_lines)
+            )
+        )
+    if len(lines_without_common_names) > 0:
+        raise ValueError(
+            "{} line(s) in labels file {} are missing a common name:\n{}".format(
+                len(lines_without_common_names),
+                labels_path,
+                "\n".join(lines_without_common_names),
+            )
+        )
+
+    line_numbers = defaultdict(list)
+    for i_line, line in enumerate(lines):
+        line_numbers[line].append(i_line + 1)
+
+    duplicates = {
+        line: numbers for line, numbers in line_numbers.items() if len(numbers) > 1
+    }
+    if len(duplicates) > 0:
+        details = "\n".join(
+            "lines {}: {}".format(", ".join(str(n) for n in numbers), line)
+            for line, numbers in duplicates.items()
+        )
+        raise ValueError(
+            "{} line(s) appear more than once in labels file {}:\n{}".format(
+                len(duplicates), labels_path, details
+            )
+        )
+
+
 def _read_label_list(labels_path: StrPath) -> set[str]:
     """Create a list of five-token labels from a file of seven-token labels.
     The resulting list includes all taxa in the input list, as well as all
@@ -1193,6 +1400,7 @@ def _read_label_list(labels_path: StrPath) -> set[str]:
 
     with open(labels_path, mode="r", encoding="utf-8") as fp:
         lines = [line.strip() for line in fp.readlines()]
+        _validate_label_lines(lines, labels_path)
         labels = set()
         for line in lines:
             label_parts = line.split(";")[1:6]
@@ -1258,6 +1466,7 @@ def validate_release_taxonomy(
     * All lines are well-formatted seven-token taxonomy strings
     * Only expected duplicated taxa exist
     * Only expected non-taxonomic strings exist
+    * Every line has a common name
     * All tokens in the labels file are also in the taxonomy file
       (if a labels file is provided)
 
@@ -1291,6 +1500,9 @@ def validate_release_taxonomy(
         assert line.islower()
         tokens = line.split(";")
         assert len(tokens) == 7
+        assert (
+            len(tokens[6].strip()) > 0
+        ), f"Taxonomy file {taxonomy_path} has a line with no common name: {line}"
         five_token_taxon_string = ";".join(tokens[1:-1])
         # If this is a non-taxonomic string, make sure it's expected
         if (len(five_token_taxon_string.replace(";", "")) == 0) or (
@@ -1416,6 +1628,7 @@ def generate_release_taxonomy_from_label_list(
         seven_token_taxon_strings_in_label_file = [
             line.strip() for line in fp.readlines()
         ]
+    _validate_label_lines(seven_token_taxon_strings_in_label_file, labels_path)
 
     # The output file (typically taxonomy_release.txt) need to contain the parents of everything in the
     # label file, so, map the parents of every taxon in the labels file into the WI taxonomy.
@@ -1491,6 +1704,24 @@ def generate_release_taxonomy_from_label_list(
                 common = taxon_info["commonNameEnglish"].lower().strip()
             else:
                 common = ""
+            # Everything in the taxonomy file needs a common name, so if the WI
+            # taxonomy doesn't have one for this parent taxon, make one up (e.g.
+            # "felidae family").
+            if len(common) == 0:
+                common = _generic_common_name(parent_taxon_string)
+            # By convention, genus-level taxa are named "[genus] species", but
+            # the WI taxonomy sometimes uses "[genus] genus".
+            parent_tokens = parent_taxon_string.split(";")
+            is_genus_level = (len(parent_tokens[3]) > 0) and (
+                len(parent_tokens[4]) == 0
+            )
+            if is_genus_level and common.endswith(" genus"):
+                new_common = common[: -len(" genus")] + " species"
+                print(
+                    f"Warning: renaming genus-level common name '{common}' to "
+                    f"'{new_common}' for {parent_taxon_string}"
+                )
+                common = new_common
             identifier_string = guid + ";" + parent_taxon_string + ";" + common
             five_token_parent_identifier_strings[parent_taxon_string] = (
                 identifier_string
@@ -1511,10 +1742,32 @@ def generate_release_taxonomy_from_label_list(
         seven_token_taxon_strings_in_label_file
     ) | set(seven_token_parent_identifier_strings)
 
+    seven_token_parent_identifier_strings_set = set(
+        seven_token_parent_identifier_strings
+    )
+    seven_token_taxon_strings_in_label_file_set = set(
+        seven_token_taxon_strings_in_label_file
+    )
+
     # Verify that none of the strings we're adding were already in the labels file
+    for s in seven_token_taxon_strings_in_label_file:
+        assert (
+            s not in seven_token_parent_identifier_strings_set
+        ), "String {} is in the label file, but is also being added as a parent taxon".format(
+            s
+        )
+    for s in seven_token_parent_identifier_strings:
+        assert (
+            s not in seven_token_taxon_strings_in_label_file_set
+        ), "String {} is being added as a parent taxon, but is also in the label file".format(
+            s
+        )
+
     assert len(merged_seven_token_taxon_strings) == len(
         seven_token_taxon_strings_in_label_file
-    ) + len(seven_token_parent_identifier_strings)
+    ) + len(
+        seven_token_parent_identifier_strings
+    ), "Merged/individual taxon list mismatch"
 
     ## Make sure that five-token strings are unique, except for known duplicates
     #
@@ -1634,14 +1887,21 @@ def main(argv: list[str]) -> None:
     else:
 
         geofence_base = apply_synonyms_to_geofence_base(geofence_base, synonyms)
+        validated_fixes = validate_fixes_file(
+            _FIXES_FILE.value, _TAXONOMY_FILE.value, synonyms
+        )
         geofence_release = fix_geofence_base(
             geofence_base=geofence_base,
             fixes_path=_FIXES_FILE.value,
             taxonomy_path=_TAXONOMY_FILE.value,
             synonyms=synonyms,
+            validated_fixes=validated_fixes,
         )
         geofence_release = propagate_rules(
             geofence=geofence_release, labels_path=_LABELS_FILE.value
+        )
+        geofence_release = apply_allow_exceptions(
+            geofence=geofence_release, validated_fixes=validated_fixes
         )
         geofence_release = trim_to_supported_labels(
             geofence=geofence_release, labels_path=_LABELS_FILE.value

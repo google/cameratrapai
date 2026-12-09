@@ -36,7 +36,6 @@
             "GBR": [],
             "ITA": [],
             "MEX": [],
-            "POL": [],
             "USA": [
                 "AL",
                 "AR",
@@ -122,6 +121,11 @@
         }
     },
     "reptilia;squamata;agamidae;ctenophorus;nuchalis": {
+        "allow": {
+            "AUS": []
+        }
+    },
+    "reptilia;squamata;agamidae;intellagama;lesueurii": {
         "allow": {
             "AUS": []
         }
