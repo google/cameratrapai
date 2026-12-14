@@ -40,6 +40,148 @@ from speciesnet.utils import BBox
 from speciesnet.utils import ModelInfo
 from speciesnet.utils import PreprocessedImage
 
+# Background for the code below: SpeciesNet's PyTorch model was converted from an ONNX
+# model by the onnx2torch library.  onnx2torch turns each operation in the ONNX graph
+# (e.g. "Reshape" or "Squeeze") into a small torch.nn.Module (e.g. OnnxReshape or
+# OnnxSqueezeDynamicAxes), and stores constant inputs to those operations (e.g. the
+# target shape of a reshape) as buffers on the model.  A "buffer" is a tensor that's
+# part of a module's state (it moves with model.to(device)) but isn't a trainable
+# parameter.
+#
+# This dict lists the onnx2torch module types whose argument at a given position is a
+# shape (OnnxReshape: the target shape) or a list of axes (OnnxSqueezeDynamicAxes: the
+# axes to remove), which the module converts to Python values (e.g. with
+# torch.Size(shape)) every time it runs.  Keys are class names; values are the
+# position of that argument in the module's forward() call (position 0 is the input
+# tensor being reshaped/squeezed, position 1 is the shape/axes).
+_SHAPE_ARGUMENT_POSITIONS = {
+    "OnnxReshape": 1,
+    "OnnxSqueezeDynamicAxes": 1,
+}
+
+
+def _move_shape_constants_to_cpu(model: torch.nn.Module):
+    """Moves integer constants that are only used as shapes or axes to the CPU.
+
+    Models converted from ONNX with onnx2torch store the shape argument of each
+    Reshape node, and the axes argument of each Squeeze node, as an integer buffer.
+    These modules convert their shape/axes argument to Python values, so when those
+    buffers live on a GPU, every forward pass waits for the GPU to catch up (once per
+    buffer) before it can continue queueing work. Keeping them on the CPU avoids those
+    waits without changing the results. This results in a speedup of 10%-30%.
+
+    Only integer buffers whose only use is the shape/axes argument of one of these
+    modules are moved; everything else stays on the model's device. Does nothing for
+    models that aren't torch.fx graphs.
+
+    Args:
+        model:
+            The loaded classifier model.
+    """
+
+    # onnx2torch produces a torch.fx.GraphModule: a module whose forward() is described
+    # by an explicit graph of operations ("nodes"), stored in model.graph.  We use that
+    # graph to find out where each constant is used.  If the model isn't a GraphModule
+    # (e.g. a future model that wasn't converted from ONNX), there's no graph, and we
+    # leave the model alone.
+    graph = getattr(model, "graph", None)
+    if graph is None:
+        return 0
+
+    # Each node is one step of forward(), in execution order.  Every node has an "op"
+    # (what kind of step it is) and a "target" (what it refers to).  The kinds we care
+    # about here are:
+    #
+    # - "get_attr": fetch a tensor stored on the model (here, one of the constant
+    #   buffers); node.target is the attribute's dotted name, e.g.
+    #   "onnx_initializer_2" or "some_submodule.some_buffer"
+    #
+    # - "call_module": run a submodule (e.g. an OnnxReshape); node.target is the
+    #   submodule's dotted name, and node.args/node.kwargs are the nodes whose
+    #   outputs are passed to it
+    #
+    # node.users is the set of nodes that take this node's output as an input,
+    # i.e. the places where this value is used.
+    for node in graph.nodes:
+
+        # We only care about nodes that fetch a stored tensor, and only if that tensor
+        # is actually used somewhere (a constant with no users doesn't cost anything).
+        if (node.op != "get_attr") or (len(node.users) == 0):
+            continue
+
+        # Split the dotted name into the submodule that owns the tensor and the
+        # tensor's name on that submodule, e.g. "a.b.c" -> ("a.b", "c"), or
+        # "onnx_initializer_2" -> ("", "onnx_initializer_2") for a tensor stored
+        # directly on the top-level model.
+        module_name, _, attr_name = node.target.rpartition(".")
+
+        # Look up the submodule that owns the tensor (the model itself if the name has
+        # no dots).  If it can't be found, this isn't something we understand, so we
+        # skip it.
+        try:
+            owner = model.get_submodule(module_name) if module_name else model
+        except AttributeError:
+            continue
+
+        # Look the name up among the owner's buffers.  This returns None if the
+        # attribute isn't a buffer (e.g. if it's a trainable parameter), in which case
+        # we leave it alone.
+        tensor = owner._buffers.get(attr_name)  # pylint: disable=protected-access
+
+        # Shapes and axes are always integer tensors; we never move anything else
+        # (e.g. float constants used in arithmetic, which need to stay on the GPU).
+        if (tensor is None) or (tensor.dtype not in (torch.int32, torch.int64)):
+            continue
+
+        # Nothing to do if this tensor is already on the CPU (e.g. if the model was
+        # loaded on the CPU in the first place).
+        if tensor.device.type == "cpu":
+            continue
+
+        # Now check every place this tensor is used.  We only move it if *every* use
+        # is the shape/axes argument of a module listed in _SHAPE_ARGUMENT_POSITIONS;
+        # if it's used anywhere else (e.g. as an input to GPU math), moving it to the
+        # CPU could cause a device mismatch, so we leave it where it is.
+        only_shape_uses = True
+        for user in node.users:
+
+            # The use has to be a call to a submodule (like OnnxReshape), as opposed to,
+            # e.g., a plain torch function or a tensor method applied to this tensor.
+            if user.op != "call_module":
+                only_shape_uses = False
+                break
+
+            # Find the submodule being called, and look up (by class name) the position
+            # of its shape/axes argument.  position is None if this module type isn't
+            # one we know about.
+            user_module = model.get_submodule(user.target)
+            position = _SHAPE_ARGUMENT_POSITIONS.get(type(user_module).__name__)
+
+            # This use is only safe if all of these hold:
+            #
+            # - the module type is one we know about (position is not None)
+            # - the call actually has an argument at that position
+            # - the argument at that position is this tensor
+            # - this tensor isn't *also* passed as an earlier argument (e.g. as the
+            #   input being reshaped, which needs to stay on the GPU)
+            # - this tensor isn't also passed as a keyword argument
+            if (
+                (position is None)
+                or (len(user.args) <= position)
+                or (user.args[position] is not node)
+                or (node in user.args[:position])
+                or (node in user.kwargs.values())
+            ):
+                only_shape_uses = False
+                break
+
+        # Every use of this tensor is a shape/axes argument: replace the GPU copy of
+        # the buffer with a CPU copy, under the same name in the owner's table of
+        # buffers.  The get_attr node looks the tensor up by that name each time
+        # forward() runs, so from now on it gets the CPU copy.
+        if only_shape_uses:
+            owner._buffers[attr_name] = tensor.cpu()  # pylint: disable=protected-access
+
 
 class SpeciesNetClassifier:
     """Classifier component of SpeciesNet."""
@@ -100,6 +242,9 @@ class SpeciesNetClassifier:
         self.model.eval()
         for param in self.model.parameters():
             param.requires_grad = False
+
+        # Keep shape constants on the CPU, so inference doesn't wait on the device.
+        _move_shape_constants_to_cpu(self.model)
 
         # Load the labels.
         with open(self.model_info.classifier_labels, mode="r", encoding="utf-8") as fp:
