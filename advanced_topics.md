@@ -138,6 +138,12 @@ We use the following tools for testing and validating code:
     pytest -vv
     ```
 
+    To run a shorter version of the test suite, which skips the slowest tests:
+
+    ```bash
+    pytest -vv --quick
+    ```
+
 - [`black`](https://github.com/psf/black) for formatting code:
 
     ```bash

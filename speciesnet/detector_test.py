@@ -24,6 +24,49 @@ from speciesnet.detector import SpeciesNetDetector
 from speciesnet.utils import load_rgb_image
 from speciesnet.utils import PreprocessedImage
 
+# Image resizing varies slightly across platforms and OpenCV versions, which slightly
+# changes the detector's output. Weak detections can change rank, move a little, or
+# cross the detection threshold (0.01), while strong detections are very stable. So
+# detections are compared by location rather than by rank, with looser tolerances for
+# weak detections, and the weakest ones aren't required to be present.
+MIN_REQUIRED_CONF = 0.02
+STRONG_CONF = 0.5
+STRONG_CONF_TOLERANCE = 0.05
+STRONG_BBOX_TOLERANCE = 5e-3
+WEAK_CONF_TOLERANCE = 0.1
+WEAK_MIN_IOU = 0.5
+
+
+def compute_iou(bbox1: list[float], bbox2: list[float]) -> float:
+    """Computes the intersection over union of two [xmin, ymin, width, height] boxes."""
+    xmin1, ymin1, width1, height1 = bbox1
+    xmin2, ymin2, width2, height2 = bbox2
+    overlap_width = min(xmin1 + width1, xmin2 + width2) - max(xmin1, xmin2)
+    overlap_height = min(ymin1 + height1, ymin2 + height2) - max(ymin1, ymin2)
+    intersection = max(overlap_width, 0.0) * max(overlap_height, 0.0)
+    return intersection / (width1 * height1 + width2 * height2 - intersection)
+
+
+def assert_detections_found(detections: list[dict], candidates: list[dict]) -> None:
+    """Asserts that each non-negligible detection has a counterpart in `candidates`."""
+    for det in detections:
+        if det["conf"] < MIN_REQUIRED_CONF:
+            continue
+        same_category = [c for c in candidates if c["category"] == det["category"]]
+        assert same_category, f"No candidates with the same category as {det}"
+        ious = [compute_iou(det["bbox"], c["bbox"]) for c in same_category]
+        match = same_category[ious.index(max(ious))]
+        if det["conf"] >= STRONG_CONF:
+            assert match["bbox"] == pytest.approx(
+                det["bbox"], abs=STRONG_BBOX_TOLERANCE
+            )
+            assert match["conf"] == pytest.approx(
+                det["conf"], abs=STRONG_CONF_TOLERANCE
+            )
+        else:
+            assert max(ious) >= WEAK_MIN_IOU, f"Closest match for {det} is {match}"
+            assert match["conf"] == pytest.approx(det["conf"], abs=WEAK_CONF_TOLERANCE)
+
 
 class TestDetector:
     """Tests for the detector component."""
@@ -652,9 +695,9 @@ class TestDetector:
     def test_detections(self, predicted_vs_expected) -> None:
         predicted, expected = predicted_vs_expected
         assert predicted == sorted(predicted, key=lambda det: det["conf"], reverse=True)
-        expected = sorted(expected, key=lambda det: det["conf"], reverse=True)
-        for pred_det, exp_det in zip(predicted, expected):
-            assert pred_det["category"] == exp_det["category"]
-            assert pred_det["label"] == Detection.from_category(exp_det["category"])
-            assert pred_det["conf"] == pytest.approx(pred_det["conf"], abs=1.5e-3)
-            assert pred_det["bbox"] == pytest.approx(exp_det["bbox"], abs=5e-3)
+        for det in predicted:
+            assert det["label"] == Detection.from_category(det["category"])
+
+        # Every predicted detection must correspond to an expected one, and vice versa.
+        assert_detections_found(predicted, expected)
+        assert_detections_found(expected, predicted)

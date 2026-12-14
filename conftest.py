@@ -53,6 +53,12 @@ def pytest_addoption(parser):
         default=False,
         help="Run AWS tests.",
     )
+    parser.addoption(
+        "--quick",
+        action="store_true",
+        default=False,
+        help="Run a shorter version of the test suite, skipping tests marked as slow.",
+    )
 
 
 def pytest_generate_tests(metafunc):
@@ -75,6 +81,9 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "gs: mark test for GCP only")
     config.addinivalue_line("markers", "s3: mark test for AWS only")
 
+    # Register marker for tests excluded from the shorter version of the test suite.
+    config.addinivalue_line("markers", "slow: mark test to be skipped with --quick")
+
 
 def pytest_collection_modifyitems(config, items):
     """Modifies collected pytest items."""
@@ -95,3 +104,10 @@ def pytest_collection_modifyitems(config, items):
         for item in items:
             if "s3" in item.keywords:
                 item.add_marker(skip_s3)
+
+    # Skip slow tests when running the shorter version of the test suite.
+    if config.getoption("--quick"):
+        skip_slow = pytest.mark.skip(reason="slow test, skipped by --quick option")
+        for item in items:
+            if "slow" in item.keywords:
+                item.add_marker(skip_slow)
