@@ -66,6 +66,7 @@ class TestSingleProcess:
     def model(self, model_name: str) -> SpeciesNet:
         return SpeciesNet(model_name)
 
+    @pytest.mark.slow
     def test_predict(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.predict(
             instances_dict=instances_dict, run_mode="single_thread", progress_bars=True
@@ -85,6 +86,7 @@ class TestSingleProcess:
         assert predictions_dict
         logging.info("Classifications (%s): %s", request.node.name, predictions_dict)
 
+    @pytest.mark.slow
     def test_detect(self, request, instances_dict, model) -> None:
         predictions_dict = model.detect(
             instances_dict=instances_dict, run_mode="multi_thread", progress_bars=True
@@ -119,6 +121,7 @@ class TestMultiProcess:
         assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
         logging.info("Predictions (%s): %s", request.node.name, predictions_dict1)
 
+    @pytest.mark.slow
     def test_batch_predict(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.predict(
             instances_dict=instances_dict, batch_size=1, progress_bars=True
@@ -136,6 +139,7 @@ class TestMultiProcess:
         assert_approx_objs(predictions_dict1, predictions_dict3, atol=1e-3)
         logging.info("Predictions (%s): %s", request.node.name, predictions_dict1)
 
+    @pytest.mark.slow
     def test_classify(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.classify(
             instances_dict=instances_dict, run_mode="multi_thread", progress_bars=True
@@ -148,6 +152,7 @@ class TestMultiProcess:
         assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
         logging.info("Classifications (%s): %s", request.node.name, predictions_dict1)
 
+    @pytest.mark.slow
     def test_batch_classify(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.classify(
             instances_dict=instances_dict, batch_size=1, progress_bars=True
@@ -165,6 +170,7 @@ class TestMultiProcess:
         assert_approx_objs(predictions_dict1, predictions_dict3, atol=1e-3)
         logging.info("Classifications (%s): %s", request.node.name, predictions_dict1)
 
+    @pytest.mark.slow
     def test_detect(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.detect(
             instances_dict=instances_dict, run_mode="multi_thread", progress_bars=True
@@ -324,6 +330,7 @@ class TestEndToEnd:
                 )
             assert _processed_classes(prediction) == _processed_classes(default)
 
+    @pytest.mark.slow
     def test_classify_then_ensemble(self, model) -> None:
         with open("test_data/instances.json", encoding="utf-8") as fp:
             instances_dict = json.load(fp)

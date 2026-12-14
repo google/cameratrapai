@@ -1,0 +1,51 @@
+# macOS runners are slower than the others, so by default they run the shorter version
+# of the test suite (pytest --quick). To run the full suite on macOS, trigger this
+# workflow manually with the "full" option selected.
+name: Python tests (macOS)
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run the full test suite, instead of the shorter version
+        type: boolean
+        default: false
+permissions:
+  contents: read      # required by actions/checkout
+  pull-requests: read # required by dorny/paths-filter
+jobs:
+  run_tests:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.full && 120 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Look out for file changes
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: changes
+        with:
+          filters: |
+            target_files:
+              - '**/*.py'
+              - '.github/workflows/**'
+      - name: Set up Python ${{ matrix.python-version }} on ${{ matrix.os }}
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: steps.changes.outputs.target_files == 'true' || inputs.full
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        if: steps.changes.outputs.target_files == 'true' || inputs.full
+        run: |
+          python -m pip install -e .[github]
+      - name: Run tests with pytest
+        if: steps.changes.outputs.target_files == 'true' || inputs.full
+        run: |
+          pytest -vv --suppress-no-test-exit-code --timeout=900 --timeout-method=thread ${{ !inputs.full && '--quick' || '' }}
