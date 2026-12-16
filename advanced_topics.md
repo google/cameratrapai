@@ -105,10 +105,48 @@ Latitude and longitude are only used to determine admin1_region, so if you are s
 
 ## Updating the geofence
 
-To update `geofence_release.json` and `taxonomy_release.txt`:
+Each SpeciesNet model version has a hand-edited source geofence in the `data` folder (`data/geofence_4.0.json` and `data/geofence_4.1.json`). The format of these files is described at the top of `speciesnet/scripts/generate_geofence_release.py`. The files that ship with each model version live in `data/model_package/[version]`:
+
+- the model's labels file, which lists the categories the model can predict
+- the release taxonomy file (`taxonomy_release_[version].txt`), which lists those categories and all of their parent taxa; this is generated from the labels file
+- the release geofence (`geofence_release_[version].json`), which is generated from the source geofence and the labels file
+
+To regenerate these files, run the following commands from the root of the SpeciesNet repo. The first time you build a taxonomy file, the Wildlife Insights taxonomy is downloaded and cached in your system's temp folder.
+
+The `--compare_to` option prints a warning for any species that has a different range in the other version's source geofence. Species should have the same range in every version unless there's a reason for them not to.
+
+### SpeciesNet 4.0
 
 ```bash
-python -m speciesnet.scripts.build_geofence_release --rebuild_taxonomy_list
+python -m speciesnet.scripts.build_release_taxonomy \
+    --labels_file data/model_package/4.0/always_crop_99710272_22x8_v12_epoch_00148.labels.txt \
+    --output data/model_package/4.0/taxonomy_release_4.0.txt
+
+python -m speciesnet.scripts.generate_geofence_release \
+    --source data/geofence_4.0.json \
+    --labels_file data/model_package/4.0/always_crop_99710272_22x8_v12_epoch_00148.labels.txt \
+    --output data/model_package/4.0/geofence_release_4.0.json \
+    --compare_to data/geofence_4.1.json
+```
+
+### SpeciesNet 4.1
+
+```bash
+python -m speciesnet.scripts.build_release_taxonomy \
+    --labels_file data/model_package/4.1/labels_4.1.0_20261201_normalized.txt \
+    --output data/model_package/4.1/taxonomy_release_4.1.txt
+
+python -m speciesnet.scripts.generate_geofence_release \
+    --source data/geofence_4.1.json \
+    --labels_file data/model_package/4.1/labels_4.1.0_20261201_normalized.txt \
+    --output data/model_package/4.1/geofence_release_4.1.json \
+    --compare_to data/geofence_4.0.json
+```
+
+After building the 4.1 taxonomy file, regenerate the mapping from 4.0 categories to 4.1 categories (`data/model_package/4.1/speciesnet_4.0_to_4.1_mapping.txt`):
+
+```bash
+python -m speciesnet.scripts.make_4_0_to_4_1_mapping
 ```
 
 ## Converting .keras to .pt

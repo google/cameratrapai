@@ -156,6 +156,17 @@ def test_redundant_places(load) -> None:
     assert redundant == {DASYPUS: ["MEX", "USA:TX"]}
 
 
+def test_redundant_everywhere(load) -> None:
+    # An "everywhere" entry is only redundant if everything beneath it is everywhere
+    source = {ARMADILLO: {"allow": {"MEX": []}}, DASYPUS: {"allow": "everywhere"}}
+    _, redundant = generate_release_ranges(load(source), {ARMADILLO})
+    assert not redundant
+
+    source[ARMADILLO] = {"allow": "everywhere"}
+    _, redundant = generate_release_ranges(load(source), {ARMADILLO})
+    assert redundant == {DASYPUS: sorted(ALL_COUNTRIES)}
+
+
 def test_missing_and_unknown_taxa(load) -> None:
     source = load({ARMADILLO: {"allow": {"MEX": []}}})
     with pytest.raises(ValueError, match="need entries"):
