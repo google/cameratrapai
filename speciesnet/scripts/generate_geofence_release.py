@@ -58,7 +58,9 @@ should be allowed are covered by the taxa beneath it, it doesn't need an entry.
 
 Don't list places that are already covered by the taxa beneath an entry: if you do, and
 one of those taxa is later corrected, the correction won't reach the parent.  This
-script prints a warning when that happens.
+script prints a warning when that happens.  The exception is "everywhere": an entry
+that says "everywhere" only gets a warning if the taxa beneath it are also allowed
+everywhere, because it's normal for them to cover some of the world.
 
 # Release geofence format
 
@@ -71,8 +73,8 @@ it's allowed in at least one state.
 
 python -m speciesnet.scripts.generate_geofence_release \
     --source data/geofence_4.1.json \
-    --labels_file /path/to/model/labels.txt \
-    --output /path/to/model/geofence.json \
+    --labels_file data/model_package/4.1/labels_4.1.0_20261201_normalized.txt \
+    --output data/model_package/4.1/geofence_release_4.1.json \
     --compare_to data/geofence_4.0.json
 """
 
@@ -256,6 +258,12 @@ def merge_ranges(a: Range, b: Range) -> Range:
     return merged
 
 
+def is_everywhere(entry: Range) -> bool:
+    """Returns whether [entry] allows every country, with no state restrictions."""
+
+    return entry.keys() == ALL_COUNTRIES and not any(entry.values())
+
+
 def find_redundant_places(entry: Range, covered: Range) -> list[str]:
     """Returns the places in [entry] that are already in [covered]."""
 
@@ -283,7 +291,9 @@ def generate_release_ranges(
         A tuple of:
         - a dict mapping taxa (the model's taxa and all of their parents) to ranges
         - a dict mapping taxa to places that are in their source entries, but don't
-          need to be, because they're covered by the taxa beneath them
+          need to be, because they're covered by the taxa beneath them.  Entries
+          that allow a taxon everywhere are only included if the taxa beneath them
+          are also allowed everywhere.
 
     Raises:
         ValueError: if the source geofence contains taxa that aren't relevant to this
@@ -310,7 +320,10 @@ def generate_release_ranges(
     for taxon in sorted(release_taxa, key=lambda t: (-get_taxon_depth(t), t)):
         if taxon in source:
             covered = release.get(taxon, {})
-            redundant = find_redundant_places(source[taxon], covered)
+            if is_everywhere(source[taxon]) and not is_everywhere(covered):
+                redundant = []
+            else:
+                redundant = find_redundant_places(source[taxon], covered)
             if redundant:
                 redundant_places[taxon] = redundant
             release[taxon] = merge_ranges(source[taxon], covered)
