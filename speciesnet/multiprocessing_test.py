@@ -16,12 +16,21 @@
 
 import json
 import logging
+import queue
+import threading
 from typing import Any, Optional
+from unittest import mock
 
+import numpy as np
 import pytest
 
+from speciesnet.constants import Failure
 from speciesnet.constants import FORMAT_VERSION
+from speciesnet.ensemble import SpeciesNetEnsemble
+from speciesnet.ensemble_prediction_combiner import combine_predictions
+from speciesnet.multiprocessing import _run_detector
 from speciesnet.multiprocessing import SpeciesNet
+from speciesnet.utils import PreprocessedImage
 
 # fmt: off
 # pylint: disable=line-too-long
@@ -355,3 +364,196 @@ class TestEndToEnd:
         )
         predictions_dict = model.predict(instances_dict=instances_dict)
         assert_approx_objs(ensemble_dict, predictions_dict, atol=1e-3)
+
+
+class TestDetectorErrorHandling:
+    """Tests that detector exceptions do not deadlock the inference pipeline."""
+
+    def _build_mock_model(self, detector_predict_fn) -> SpeciesNet:
+        model = SpeciesNet.__new__(SpeciesNet)
+        model.manager = None
+        model.whole_image_classifier = False
+
+        detector = mock.MagicMock()
+        detector.preprocess.side_effect = lambda img: img
+        detector.predict.side_effect = detector_predict_fn
+        model.detector = detector
+
+        classifier = mock.MagicMock()
+        classifier.preprocess.side_effect = lambda img, bboxes=None: [
+            PreprocessedImage(np.zeros((1, 1, 3), dtype=np.uint8), 10, 10)
+            for _ in (bboxes or [])
+        ]
+
+        def _batch_predict(filepaths, imgs_list, num_classes=None):
+            del num_classes
+            outputs = []
+            for fp, imgs in zip(filepaths, imgs_list):
+                if imgs is None:
+                    outputs.append(
+                        {"filepath": fp, "failures": [Failure.CLASSIFIER.name]}
+                    )
+                else:
+                    outputs.append(
+                        {
+                            "filepath": fp,
+                            "classifications_list": [
+                                {"classes": [PLAINS_ZEBRA], "scores": [0.95]}
+                                for _ in imgs
+                            ],
+                        }
+                    )
+            return outputs
+
+        classifier.batch_predict.side_effect = _batch_predict
+        model.classifier = classifier
+
+        ensemble = SpeciesNetEnsemble.__new__(SpeciesNetEnsemble)
+        ensemble.model_info = mock.MagicMock(version="test")
+        ensemble.enable_geofence = False
+        ensemble.taxonomy_map = {}
+        ensemble.geofence_map = {}
+        ensemble.prediction_combiner = combine_predictions
+        model.ensemble = ensemble
+
+        return model
+
+    def _run_predict_with_timeout(
+        self, model: SpeciesNet, instances_dict: dict, timeout: float = 5.0
+    ) -> Optional[dict]:
+        outcome: dict[str, Any] = {}
+
+        def _worker() -> None:
+            try:
+                outcome["result"] = model.predict(
+                    instances_dict=instances_dict,
+                    run_mode="multi_thread",
+                    batch_size=2,
+                    progress_bars=False,
+                )
+            except BaseException as exc:  # pylint: disable=broad-exception-caught
+                outcome["error"] = exc
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        thread.join(timeout=timeout)
+        assert (
+            not thread.is_alive()
+        ), f"Pipeline hung for >{timeout}s after detector.predict() raised"
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result")
+
+    def test_run_detector_enqueues_none_on_exception(self) -> None:
+        detector = mock.MagicMock()
+        detector.predict.side_effect = RuntimeError("detector boom")
+
+        input_queue: queue.Queue[Any] = queue.Queue()
+        detections_queue: queue.Queue[Any] = queue.Queue()
+        results_dict: dict[str, Any] = {}
+        input_queue.put(("bad.jpg", None))
+
+        with pytest.raises(RuntimeError, match="detector boom"):
+            _run_detector(detector, input_queue, results_dict, detections_queue)
+
+        assert detections_queue.get_nowait() == ("bad.jpg", None)
+        assert not results_dict
+
+    def test_run_detector_without_detections_queue_propagates_exception(self) -> None:
+        detector = mock.MagicMock()
+        detector.predict.side_effect = RuntimeError("detector boom")
+
+        input_queue: queue.Queue[Any] = queue.Queue()
+        results_dict: dict[str, Any] = {}
+        input_queue.put(("bad.jpg", None))
+
+        with pytest.raises(RuntimeError, match="detector boom"):
+            _run_detector(detector, input_queue, results_dict)
+
+        assert not results_dict
+
+    def test_predict_thread_pool_does_not_hang_when_only_image_fails(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            "speciesnet.multiprocessing.load_rgb_image",
+            lambda _fp: PreprocessedImage(np.zeros((1, 1, 3), dtype=np.uint8), 10, 10),
+        )
+
+        def _failing_predict(filepath: str, img: Any) -> dict:
+            del img
+            raise RuntimeError(f"boom on {filepath}")
+
+        model = self._build_mock_model(_failing_predict)
+        predictions_dict = self._run_predict_with_timeout(
+            model,
+            {"instances": [{"filepath": "bad.jpg"}]},
+        )
+
+        assert predictions_dict is not None
+        assert predictions_dict["predictions"] == [
+            {
+                "filepath": "bad.jpg",
+                "failures": [Failure.CLASSIFIER.name, Failure.DETECTOR.name],
+                "model_version": "test",
+            }
+        ]
+
+    def test_predict_thread_pool_completes_other_images_when_one_fails(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            "speciesnet.multiprocessing.load_rgb_image",
+            lambda _fp: PreprocessedImage(np.zeros((1, 1, 3), dtype=np.uint8), 10, 10),
+        )
+
+        def _flaky_predict(filepath: str, img: Any) -> dict:
+            del img
+            if filepath == "bad.jpg":
+                raise RuntimeError("boom on bad.jpg")
+            return {
+                "filepath": filepath,
+                "detections": [
+                    {
+                        "category": "1",
+                        "label": "animal",
+                        "conf": 0.9,
+                        "bbox": [0.1, 0.1, 0.5, 0.5],
+                    }
+                ],
+            }
+
+        model = self._build_mock_model(_flaky_predict)
+        predictions_dict = self._run_predict_with_timeout(
+            model,
+            {
+                "instances": [
+                    {"filepath": "good_1.jpg"},
+                    {"filepath": "bad.jpg"},
+                    {"filepath": "good_2.jpg"},
+                ]
+            },
+        )
+
+        assert predictions_dict is not None
+        predictions = predictions_dict["predictions"]
+        assert [p["filepath"] for p in predictions] == [
+            "good_1.jpg",
+            "bad.jpg",
+            "good_2.jpg",
+        ]
+
+        assert predictions[1] == {
+            "filepath": "bad.jpg",
+            "failures": [Failure.CLASSIFIER.name, Failure.DETECTOR.name],
+            "model_version": "test",
+        }
+
+        for good_pred in (predictions[0], predictions[2]):
+            assert "failures" not in good_pred
+            assert len(good_pred["detections"]) == 1
+            assert good_pred["detections"][0]["processed_classification"] == {
+                "class": PLAINS_ZEBRA,
+                "score": 0.95,
+                "source": "classifier",
+            }
