@@ -282,10 +282,14 @@ def _run_detector(
     """
 
     filepath, img = input_queue.get()
-    prediction = detector.predict(filepath, img)
-    results_dict[filepath] = prediction
-    if detections_queue:
-        detections_queue.put((filepath, prediction.get("detections")))
+    detections: Optional[list[dict]] = None
+    try:
+        prediction = detector.predict(filepath, img)
+        results_dict[filepath] = prediction
+        detections = prediction.get("detections")
+    finally:
+        if detections_queue is not None:
+            detections_queue.put((filepath, detections))
 
 
 def _prepare_classifier_input(  # pylint: disable=too-many-positional-arguments
