@@ -65,6 +65,7 @@ SAND_CAT_FC = "mammalia;carnivora;felidae;felis;margarita"
 # fmt: on
 
 
+# A small taxonomy map, keyed by full class string.
 @pytest.fixture
 def taxonomy_map():
     return {
@@ -85,6 +86,7 @@ def taxonomy_map():
     }
 
 
+# A small geofence map, with allow and block rules at several taxonomic levels.
 @pytest.fixture
 def geofence_map():
     return {
@@ -126,18 +128,21 @@ def geofence_map():
     }
 
 
+# Fake geofence function that always returns the same label, score and source.
 def mock_geofence_fn(*args, **kwargs):
     del args
     del kwargs
     return "geofenced_label", 0.9, "geofence_source"
 
 
+# Fake roll-up function that always returns the same label, score and source.
 def mock_roll_up_fn(*args, **kwargs):
     del args
     del kwargs
     return "rollup_label", 0.8, "rollup_source"
 
 
+# Fake roll-up function that never finds a label to roll up to.
 def mock_roll_up_fn_return_none(*args, **kwargs):
     del args
     del kwargs
@@ -179,6 +184,8 @@ def combine_predictions_for_single_item(  # pylint: disable=too-many-positional-
 class TestPredictionEnsembleCombiner:
     """Tests for the ensemble combiner function."""
 
+    # Verify that a human detection, alone or with a human or vehicle classification,
+    # produces a human prediction from the right source.
     def test_combine_predictions_for_single_item_human_detections(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -230,6 +237,8 @@ class TestPredictionEnsembleCombiner:
         )
         assert result == (Classification.HUMAN, 0.7, "classifier")
 
+    # Verify that vehicle detections are combined correctly with human and vehicle
+    # classifications.
     def test_combine_predictions_for_single_item_vehicle_detections(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -281,6 +290,8 @@ class TestPredictionEnsembleCombiner:
         )
         assert result == (Classification.VEHICLE, 0.5, "classifier")
 
+    # Verify that confident blank classifications produce a blank prediction, even when
+    # there's a weak animal detection.
     def test_combine_predictions_for_single_item_blank_classifications(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -316,6 +327,7 @@ class TestPredictionEnsembleCombiner:
         )
         assert result == (Classification.BLANK, 0.995, "classifier")
 
+    # Verify that confident animal classifications go through the geofence.
     def test_combine_predictions_for_single_item_animal_classifications(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -351,6 +363,8 @@ class TestPredictionEnsembleCombiner:
         )
         assert result == ("geofenced_label", 0.9, "geofence_source")
 
+    # Verify that less confident animal classifications are rolled up to a higher
+    # taxonomic level.
     def test_combine_predictions_for_single_item_animal_rollups(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -370,6 +384,8 @@ class TestPredictionEnsembleCombiner:
         )
         assert result == ("rollup_label", 0.8, "rollup_source")
 
+    # Verify that a confident animal detection produces an animal prediction when the
+    # classification can't be rolled up.
     def test_combine_predictions_for_single_item_animal_detections(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -389,6 +405,8 @@ class TestPredictionEnsembleCombiner:
         )
         assert result == (Classification.ANIMAL, 0.6, "detector")
 
+    # Verify that the prediction falls back to unknown when neither the detection nor
+    # the classification is confident.
     def test_combine_predictions_for_single_item_unknown(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -408,6 +426,7 @@ class TestPredictionEnsembleCombiner:
         )
         assert result == (Classification.UNKNOWN, 0.1, "classifier")
 
+    # Verify that each detection in an image gets its own combined prediction.
     def test_combine_predictions_for_all_items(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -443,6 +462,7 @@ class TestPredictionEnsembleCombiner:
             {"class": Classification.VEHICLE, "score": 0.85, "source": "detector"},
         ]
 
+    # Verify that combined predictions are returned in the same order as the inputs.
     def test_combine_predictions_preserves_input_order(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -474,6 +494,7 @@ class TestPredictionEnsembleCombiner:
             {"class": Classification.BLANK, "score": 0.995, "source": "classifier"},
         ]
 
+    # Verify that combining no detections returns no predictions.
     def test_combine_predictions_empty_inputs(self, taxonomy_map, geofence_map) -> None:
         results = combine_predictions(
             classifications_list=[],
@@ -489,6 +510,8 @@ class TestPredictionEnsembleCombiner:
 
         assert not results
 
+    # Verify that combining fails when the numbers of classifications and detections
+    # differ.
     def test_combine_predictions_mismatched_classification_count(
         self, taxonomy_map, geofence_map
     ) -> None:

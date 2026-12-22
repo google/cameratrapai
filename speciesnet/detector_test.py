@@ -71,14 +71,18 @@ def assert_detections_found(detections: list[dict], candidates: list[dict]) -> N
 class TestDetector:
     """Tests for the detector component."""
 
+    # The detector component of the model under test.
     @pytest.fixture(scope="class")
     def detector(self, model_name: str) -> SpeciesNetDetector:
         return SpeciesNetDetector(model_name)
 
+    # A solid green image, with the size given in its name.
     @pytest.fixture
     def img_green_w500_h700(self) -> PIL.Image.Image:
         return PIL.Image.new("RGB", (500, 700), color=(0, 255, 0))
 
+    # An image with gray, green and gray vertical bands, with the sizes given in its
+    # name.
     @pytest.fixture
     def img_gray_green_gray_w23_w914_w23_h1280(self) -> PIL.Image.Image:
         img_gray = PIL.Image.new("RGB", (23, 1280), color=(114, 114, 114))
@@ -89,10 +93,13 @@ class TestDetector:
         img.paste(img_gray, (937, 0))
         return img
 
+    # A solid green image, with the size given in its name.
     @pytest.fixture
     def img_green_w2000_h1111(self) -> PIL.Image.Image:
         return PIL.Image.new("RGB", (2000, 1111), color=(0, 255, 0))
 
+    # An image with gray, green and gray horizontal bands, with the sizes given in its
+    # name.
     @pytest.fixture
     def img_gray_green_gray_w1280_h28_h711_h29(self) -> PIL.Image.Image:
         img_gray = PIL.Image.new("RGB", (1280, 29), color=(114, 114, 114))
@@ -103,10 +110,13 @@ class TestDetector:
         img.paste(img_gray, (0, 739))
         return img
 
+    # A solid green image, with the size given in its name.
     @pytest.fixture
     def img_green_w1280_h1280(self) -> PIL.Image.Image:
         return PIL.Image.new("RGB", (1280, 1280), color=(0, 255, 0))
 
+    # Verify that preprocessing resizes and pads images to the expected size and
+    # content.
     def test_preprocess(  # pylint: disable=too-many-positional-arguments
         self,
         detector,
@@ -132,6 +142,8 @@ class TestDetector:
         assert preprocessed.arr.shape == (768, 1280, 3)
         assert_array_equal(preprocessed.arr, img_gray_green_gray_w1280_h28_h711_h29)
 
+    # Verify that predict() reports a failure for a missing image, and returns
+    # detections sorted by confidence otherwise.
     def test_predict(self, detector, img_green_w1280_h1280) -> None:
 
         filepath = "missing.jpg"
@@ -149,6 +161,7 @@ class TestDetector:
         scores = [det["conf"] for det in prediction["detections"]]
         assert scores == sorted(scores, reverse=True)
 
+    # The detector's detections for one test image, along with the expected detections.
     @pytest.fixture(
         # Expected MDv5 detections.
         params=[
@@ -692,6 +705,8 @@ class TestDetector:
         assert img is not None
         return detector.predict(filepath, img)["detections"], label
 
+    # Verify that detections are sorted and labeled correctly, and match the expected
+    # detections for each test image.
     def test_detections(self, predicted_vs_expected) -> None:
         predicted, expected = predicted_vs_expected
         assert predicted == sorted(predicted, key=lambda det: det["conf"], reverse=True)

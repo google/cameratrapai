@@ -32,6 +32,7 @@ from speciesnet import only_one_true
 from speciesnet import SpeciesNet
 from speciesnet.constants import DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
 from speciesnet.constants import DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
+from speciesnet.utils import load_json
 from speciesnet.utils import load_partial_predictions
 from speciesnet.utils import prepare_instances_dict
 
@@ -157,6 +158,14 @@ _FORCE_MODEL_DOWNLOAD = flags.DEFINE_bool(
     "--noforce_model_download (default) does not. Has no effect when --model refers "
     "to a local folder.",
 )
+_PRINT_SUMMARY = flags.DEFINE_bool(
+    "print_summary",
+    False,
+    "Whether to print a summary of how many images were processed and how many "
+    "failed, at the end of the run. When --predictions_json is given, this reads the "
+    "output file back, which can take a while for large runs. --print_summary prints "
+    "the summary, --noprint_summary (default) does not.",
+)
 _DETECTION_THRESHOLD_FOR_CLASSIFICATION = flags.DEFINE_float(
     "detection_threshold_for_classification",
     DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION,
@@ -225,6 +234,22 @@ def guess_predictions_source(
     if found_detections:
         return "detector"
     return "unknown"
+
+
+def summarize_failures(predictions_dict: dict) -> str:
+    """Summarizes how many images were processed, and how many of them failed.
+
+    Args:
+        predictions_dict: Predictions dict, as returned by SpeciesNet or saved to file.
+
+    Returns:
+        A one-line summary, e.g. "Processed 100 images, 3 failed.".
+    """
+
+    predictions = predictions_dict["predictions"]
+    num_failed = sum(1 for prediction in predictions if prediction.get("failures"))
+    image_string = "image" if len(predictions) == 1 else "images"
+    return f"Processed {len(predictions)} {image_string}, {num_failed} failed."
 
 
 def custom_combine_predictions_fn(
@@ -531,11 +556,28 @@ def main(argv: list[str]) -> None:
             max_classifications_per_image=max_classifications_per_image,
             max_classifications_per_detection=max_classifications_per_detection,
         )
+
+    # When predictions are saved to a file (i.e., when --predictions_json is passed,
+    # and _PREDICTIONS_JSON.value is not None), all prediction functions return None.
+    # In this case, we print results to the console.
     if predictions_dict is not None:
         print(
             "Predictions:\n"
             + json.dumps(predictions_dict, ensure_ascii=False, indent=4)
         )
+
+    if _PRINT_SUMMARY.value:
+        # Predictions are returned only when they're not written to a file, so read
+        # them back from the output file otherwise.
+        predictions_json = _PREDICTIONS_JSON.value
+        if (
+            predictions_dict is None
+            and predictions_json
+            and Path(predictions_json).exists()
+        ):
+            predictions_dict = load_json(predictions_json)
+        if predictions_dict is not None:
+            print(summarize_failures(predictions_dict))
 
 
 if __name__ == "__main__":

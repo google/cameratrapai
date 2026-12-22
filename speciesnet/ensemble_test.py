@@ -71,10 +71,12 @@ DOMESTIC_DOG = "3d80f1d6-b1df-4966-9ff4-94053c7a902a;mammalia;carnivora;canidae;
 class TestEnsemble:
     """Tests for the ensemble component."""
 
+    # The ensemble component of the model under test.
     @pytest.fixture(scope="class")
     def ensemble(self, model_name: str) -> SpeciesNetEnsemble:
         return SpeciesNetEnsemble(model_name)
 
+    # The ensemble, with a small taxonomy map and geofence map swapped in.
     @pytest.fixture
     def mock_ensemble(self, monkeypatch, ensemble) -> SpeciesNetEnsemble:
         taxonomy_map = {
@@ -136,6 +138,7 @@ class TestEnsemble:
 
         return ensemble
 
+    # The same mocked ensemble, with geofencing disabled.
     @pytest.fixture
     def mock_ensemble_no_geofence(
         self, monkeypatch, mock_ensemble
@@ -143,9 +146,13 @@ class TestEnsemble:
         monkeypatch.setattr(mock_ensemble, "enable_geofence", False)
         return mock_ensemble
 
+    # The ensemble, with a fake prediction combiner that reports which detection each
+    # classification was paired with.
     @pytest.fixture
     def mock_ensemble2(self, monkeypatch, ensemble) -> SpeciesNetEnsemble:
 
+        # Fake combiner: returns each top class and score, with the paired detection as
+        # the source.
         def prediction_combiner_mock(
             classifications_list: list[dict],
             detections: list[dict],
@@ -172,6 +179,8 @@ class TestEnsemble:
         )
         return ensemble
 
+    # Verify that combine() assembles each image's result correctly, including component
+    # failures, previously computed predictions and whole-image classifications.
     def test_combine(self, mock_ensemble2) -> None:
 
         expected_model_version = mock_ensemble2.model_info.version
@@ -412,6 +421,8 @@ class TestEnsemble:
             },
         ]
 
+    # Verify that max_classifications_per_detection limits the reported raw classes,
+    # without modifying the inputs.
     def test_combine_max_classifications_per_detection(self, mock_ensemble2) -> None:
         classifier_results = {
             "a.jpg": {
@@ -466,6 +477,8 @@ class TestEnsemble:
             "classes"
         ] == ["A", "B", "C"]
 
+    # Verify that combine() fails when the classified detections don't match the
+    # detector's detections.
     def test_combine_mismatched_detections(self, mock_ensemble2) -> None:
         classifier_results = {
             "a.jpg": {
@@ -583,6 +596,8 @@ class TestEnsemble:
             Classification.BLANK,
         ]
 
+    # Verify that the taxonomy map handles the special labels correctly (classifier
+    # labels whose ancestors are missing from it only produce a warning).
     def test_complete_taxonomy(self, ensemble) -> None:
 
         missing_ancestors = set()
@@ -596,9 +611,11 @@ class TestEnsemble:
             "species": 5,
         }
 
+        # Returns the taxonomy part of a label (class through species).
         def _taxa_from_label(label: str) -> str:
             return ";".join(label.split(";")[1:6])
 
+        # Returns the index of the most specific taxonomic level in a label.
         def _level_idx_from_label(label: str) -> int:
             label_parts = label.split(";")
             for idx in range(5, 0, -1):
@@ -606,6 +623,7 @@ class TestEnsemble:
                     return idx
             return 0
 
+        # Returns the taxonomy string of a label's ancestor at the given level.
         def _ancestor_from_label(label: str, level_idx: int) -> str:
             label_parts = label.split(";")
             return ";".join(label_parts[1 : level_idx + 1]) + (";" * (5 - level_idx))
@@ -652,13 +670,17 @@ class TestEnsemble:
                 )
             )
 
+    # Verify that the geofence map covers humans but not the other special labels
+    # (classifier labels whose ancestors are missing from it only produce a warning).
     def test_complete_geofence(self, ensemble) -> None:
 
         missing_ancestors = set()
 
+        # Returns the taxonomy part of a label (class through species).
         def _taxa_from_label(label: str) -> str:
             return ";".join(label.split(";")[1:6])
 
+        # Returns the taxonomy string of a label's ancestor at the given level.
         def _ancestor_from_label(label: str, level_idx: int) -> str:
             label_parts = label.split(";")
             return ";".join(label_parts[1 : level_idx + 1]) + (";" * (5 - level_idx))
