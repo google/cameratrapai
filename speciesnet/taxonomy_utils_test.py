@@ -64,6 +64,8 @@ SAND_CAT_FC = "mammalia;carnivora;felidae;felis;margarita"
 # fmt: on
 
 
+# A small taxonomy map, keyed by full class string, with some levels deliberately
+# missing.
 @pytest.fixture
 def taxonomy_map():
     return {
@@ -87,6 +89,8 @@ def taxonomy_map():
 class TestTaxonomyUtils:
     """Tests for the taxonomy utility functions."""
 
+    # Verify that get_ancestor_at_level() finds the right ancestor at each taxonomic
+    # level, returns None when there isn't one, and rejects invalid labels.
     def test_get_ancestor_at_level(self, taxonomy_map) -> None:
 
         # Test all ancestors of LION.
@@ -227,6 +231,8 @@ class TestTaxonomyUtils:
             invalid_label = "uuid;class;order;family;genus;species;common_name;extra"
             get_ancestor_at_level(invalid_label, "kingdom", taxonomy_map)
 
+    # Verify that get_full_class_string() extracts the taxonomy part of a label, and
+    # rejects invalid labels.
     def test_get_full_class_string(self) -> None:
 
         # Test BLANK/HUMAN/VEHICLE.

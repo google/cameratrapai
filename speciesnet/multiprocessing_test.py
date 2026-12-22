@@ -16,12 +16,21 @@
 
 import json
 import logging
+import queue
+import threading
 from typing import Any, Optional
+from unittest import mock
 
+import numpy as np
 import pytest
 
+from speciesnet.constants import Failure
 from speciesnet.constants import FORMAT_VERSION
+from speciesnet.ensemble import SpeciesNetEnsemble
+from speciesnet.ensemble_prediction_combiner import combine_predictions
+from speciesnet.multiprocessing import _run_detector
 from speciesnet.multiprocessing import SpeciesNet
+from speciesnet.utils import PreprocessedImage
 
 # fmt: off
 # pylint: disable=line-too-long
@@ -35,6 +44,7 @@ THOMSONS_GAZELLE = "dc5dbe17-a8ca-40a6-ac6a-3b6b1d63e6d6;mammalia;artiodactyla;b
 # fmt: on
 
 
+# Recursively asserts that two nested dicts/lists are equal, within numeric tolerances.
 def assert_approx_objs(
     obj1: Any,
     obj2: Any,
@@ -53,6 +63,7 @@ def assert_approx_objs(
         assert obj1 == pytest.approx(obj2, rel=rtol, abs=atol)
 
 
+# Test instances, including some images that can't be loaded.
 @pytest.fixture(name="instances_dict")
 def fx_instances_dict() -> dict:
     with open("test_data/instances_with_errors.json", mode="r", encoding="utf-8") as fp:
@@ -62,10 +73,13 @@ def fx_instances_dict() -> dict:
 class TestSingleProcess:
     """Tests for single-process inference."""
 
+    # A SpeciesNet model loaded in the current process (no multiprocessing).
     @pytest.fixture(scope="class")
     def model(self, model_name: str) -> SpeciesNet:
         return SpeciesNet(model_name)
 
+    # Verify that full-pipeline predictions match between single-thread and multi-thread
+    # modes.
     @pytest.mark.slow
     def test_predict(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.predict(
@@ -79,6 +93,8 @@ class TestSingleProcess:
         assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
         logging.info("Predictions (%s): %s", request.node.name, predictions_dict1)
 
+    # Verify that classifier-only inference (with no detections passed in) returns
+    # results.
     def test_classify(self, request, instances_dict, model) -> None:
         predictions_dict = model.classify(
             instances_dict=instances_dict, run_mode="multi_thread", progress_bars=True
@@ -86,6 +102,7 @@ class TestSingleProcess:
         assert predictions_dict
         logging.info("Classifications (%s): %s", request.node.name, predictions_dict)
 
+    # Verify that detector-only inference in multi-thread mode returns results.
     @pytest.mark.slow
     def test_detect(self, request, instances_dict, model) -> None:
         predictions_dict = model.detect(
@@ -94,6 +111,7 @@ class TestSingleProcess:
         assert predictions_dict
         logging.info("Detections (%s): %s", request.node.name, predictions_dict)
 
+    # Verify that ensembling with no stored classifications/detections returns results.
     def test_ensemble_from_past_runs(self, request, instances_dict, model) -> None:
         predictions_dict = model.ensemble_from_past_runs(
             instances_dict=instances_dict, progress_bars=True
@@ -105,10 +123,13 @@ class TestSingleProcess:
 class TestMultiProcess:
     """Tests for multi-process inference."""
 
+    # A SpeciesNet model hosted in a manager process, so worker processes can share it.
     @pytest.fixture(scope="class")
     def model(self, model_name: str) -> SpeciesNet:
         return SpeciesNet(model_name, multiprocessing=True)
 
+    # Verify that full-pipeline predictions match between multi-thread and multi-process
+    # modes.
     def test_predict(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.predict(
             instances_dict=instances_dict, run_mode="multi_thread", progress_bars=True
@@ -121,6 +142,7 @@ class TestMultiProcess:
         assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
         logging.info("Predictions (%s): %s", request.node.name, predictions_dict1)
 
+    # Verify that full-pipeline predictions don't depend on the classifier batch size.
     @pytest.mark.slow
     def test_batch_predict(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.predict(
@@ -139,6 +161,8 @@ class TestMultiProcess:
         assert_approx_objs(predictions_dict1, predictions_dict3, atol=1e-3)
         logging.info("Predictions (%s): %s", request.node.name, predictions_dict1)
 
+    # Verify that classifier-only predictions match between multi-thread and
+    # multi-process modes.
     @pytest.mark.slow
     def test_classify(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.classify(
@@ -152,6 +176,7 @@ class TestMultiProcess:
         assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
         logging.info("Classifications (%s): %s", request.node.name, predictions_dict1)
 
+    # Verify that classifier-only predictions don't depend on the batch size.
     @pytest.mark.slow
     def test_batch_classify(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.classify(
@@ -170,6 +195,8 @@ class TestMultiProcess:
         assert_approx_objs(predictions_dict1, predictions_dict3, atol=1e-3)
         logging.info("Classifications (%s): %s", request.node.name, predictions_dict1)
 
+    # Verify that detector-only predictions match between multi-thread and multi-process
+    # modes.
     @pytest.mark.slow
     def test_detect(self, request, instances_dict, model) -> None:
         predictions_dict1 = model.detect(
@@ -184,10 +211,12 @@ class TestMultiProcess:
         logging.info("Detections (%s): %s", request.node.name, predictions_dict1)
 
 
+# Converts a predictions dict to per-image predictions keyed by filepath.
 def _predictions_by_filepath(predictions_dict: dict) -> dict[str, dict]:
     return {p["filepath"]: p for p in predictions_dict["predictions"]}
 
 
+# Returns the ensembled class of each detection, or None for unclassified detections.
 def _processed_classes(prediction: dict) -> list[Optional[str]]:
     return [
         (
@@ -202,10 +231,13 @@ def _processed_classes(prediction: dict) -> list[Optional[str]]:
 class TestEndToEnd:
     """End-to-end tests checking the content of predictions."""
 
+    # A SpeciesNet model loaded in the current process (no multiprocessing).
     @pytest.fixture(scope="class")
     def model(self, model_name: str) -> SpeciesNet:
         return SpeciesNet(model_name)
 
+    # Full-pipeline predictions for the test instances, keyed by filepath (computed once
+    # for the whole class).
     @pytest.fixture(scope="class")
     def predictions(self, model) -> dict[str, dict]:
         with open("test_data/instances_with_errors.json", encoding="utf-8") as fp:
@@ -215,6 +247,8 @@ class TestEndToEnd:
         assert predictions_dict["info"] == {"format_version": FORMAT_VERSION}
         return _predictions_by_filepath(predictions_dict)
 
+    # Verify that output uses the current format: no legacy fields, detections sorted by
+    # confidence, and classification fields only on classified detections.
     def test_output_format(self, model, predictions) -> None:
         for prediction in predictions.values():
             assert not {
@@ -262,6 +296,8 @@ class TestEndToEnd:
                     assert "raw_classifications" not in det
                     assert "processed_classification" not in det
 
+    # Verify that images with several animals/people get the right class for each
+    # classified detection.
     def test_multi_object_images(self, model, predictions) -> None:
         if model.whole_image_classifier:
             pytest.skip("Whole-image models do not classify individual detections.")
@@ -282,6 +318,8 @@ class TestEndToEnd:
             None,  # Below the detection threshold for classification.
         ]
 
+    # Verify that when no detection reaches the classification threshold, nothing gets
+    # classified.
     def test_no_classifiable_detections(self, model, predictions) -> None:
         if model.whole_image_classifier:
             pytest.skip("Whole-image models always classify the whole image.")
@@ -291,15 +329,19 @@ class TestEndToEnd:
         assert prediction["detections"]
         assert _processed_classes(prediction) == [None] * len(prediction["detections"])
 
+    # Verify that the classification options control what gets classified and reported,
+    # without changing ensemble results.
     def test_classification_options(self, model) -> None:
         filepath = "test_data/gazelles_and_zebra.jpg"
         instances_dict = {"instances": [{"filepath": filepath, "country": "TZA"}]}
 
+        # Runs the full pipeline on the test image with the given options.
         def _predict(**kwargs) -> dict:
             predictions_dict = model.predict(instances_dict=instances_dict, **kwargs)
             assert predictions_dict
             return predictions_dict["predictions"][0]
 
+        # Counts the classified detections in a prediction.
         def _num_classified(prediction: dict) -> int:
             return sum("raw_classifications" in det for det in prediction["detections"])
 
@@ -330,6 +372,8 @@ class TestEndToEnd:
                 )
             assert _processed_classes(prediction) == _processed_classes(default)
 
+    # Verify that running the detector, classifier and ensemble separately matches
+    # running the full pipeline.
     @pytest.mark.slow
     def test_classify_then_ensemble(self, model) -> None:
         with open("test_data/instances.json", encoding="utf-8") as fp:
@@ -355,3 +399,214 @@ class TestEndToEnd:
         )
         predictions_dict = model.predict(instances_dict=instances_dict)
         assert_approx_objs(ensemble_dict, predictions_dict, atol=1e-3)
+
+
+class TestDetectorErrorHandling:
+    """Tests that detector exceptions do not deadlock the inference pipeline."""
+
+    # Builds a SpeciesNet from mocks (no model files), with the given function as
+    # detector.predict().
+    def _build_mock_model(self, detector_predict_fn) -> SpeciesNet:
+        model = SpeciesNet.__new__(SpeciesNet)
+        model.manager = None
+        model.whole_image_classifier = False
+
+        detector = mock.MagicMock()
+        detector.preprocess.side_effect = lambda img: img
+        detector.predict.side_effect = detector_predict_fn
+        model.detector = detector
+
+        classifier = mock.MagicMock()
+        classifier.preprocess.side_effect = lambda img, bboxes=None: [
+            PreprocessedImage(np.zeros((1, 1, 3), dtype=np.uint8), 10, 10)
+            for _ in (bboxes or [])
+        ]
+
+        # Fake classifier: gives every crop the same class, or reports a failure for
+        # images whose preprocessing failed.
+        def _batch_predict(filepaths, imgs_list, num_classes=None):
+            del num_classes
+            outputs = []
+            for fp, imgs in zip(filepaths, imgs_list):
+                if imgs is None:
+                    outputs.append(
+                        {"filepath": fp, "failures": [Failure.CLASSIFIER.name]}
+                    )
+                else:
+                    outputs.append(
+                        {
+                            "filepath": fp,
+                            "classifications_list": [
+                                {"classes": [PLAINS_ZEBRA], "scores": [0.95]}
+                                for _ in imgs
+                            ],
+                        }
+                    )
+            return outputs
+
+        classifier.batch_predict.side_effect = _batch_predict
+        model.classifier = classifier
+
+        ensemble = SpeciesNetEnsemble.__new__(SpeciesNetEnsemble)
+        ensemble.model_info = mock.MagicMock(version="test")
+        ensemble.enable_geofence = False
+        ensemble.taxonomy_map = {}
+        ensemble.geofence_map = {}
+        ensemble.prediction_combiner = combine_predictions
+        model.ensemble = ensemble
+
+        return model
+
+    # Runs multi-thread prediction in a background thread, failing the test if it
+    # doesn't finish in time.
+    def _run_predict_with_timeout(
+        self, model: SpeciesNet, instances_dict: dict, timeout: float = 5.0
+    ) -> Optional[dict]:
+        outcome: dict[str, Any] = {}
+
+        # Runs the prediction, capturing its result or its exception.
+        def _worker() -> None:
+            try:
+                outcome["result"] = model.predict(
+                    instances_dict=instances_dict,
+                    run_mode="multi_thread",
+                    batch_size=2,
+                    progress_bars=False,
+                )
+            except BaseException as exc:  # pylint: disable=broad-exception-caught
+                outcome["error"] = exc
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        thread.join(timeout=timeout)
+        assert (
+            not thread.is_alive()
+        ), f"Pipeline hung for >{timeout}s after detector.predict() raised"
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result")
+
+    # Verify that when detector.predict() raises, _run_detector still sends
+    # (filepath, None) downstream, then re-raises.
+    def test_run_detector_enqueues_none_on_exception(self) -> None:
+        detector = mock.MagicMock()
+        detector.predict.side_effect = RuntimeError("detector boom")
+
+        input_queue: queue.Queue[Any] = queue.Queue()
+        detections_queue: queue.Queue[Any] = queue.Queue()
+        results_dict: dict[str, Any] = {}
+        input_queue.put(("bad.jpg", None))
+
+        with pytest.raises(RuntimeError, match="detector boom"):
+            _run_detector(detector, input_queue, results_dict, detections_queue)
+
+        assert detections_queue.get_nowait() == ("bad.jpg", None)
+        assert not results_dict
+
+    # Verify that without a downstream queue (detector-only mode), _run_detector
+    # re-raises and stores no result.
+    def test_run_detector_without_detections_queue_propagates_exception(self) -> None:
+        detector = mock.MagicMock()
+        detector.predict.side_effect = RuntimeError("detector boom")
+
+        input_queue: queue.Queue[Any] = queue.Queue()
+        results_dict: dict[str, Any] = {}
+        input_queue.put(("bad.jpg", None))
+
+        with pytest.raises(RuntimeError, match="detector boom"):
+            _run_detector(detector, input_queue, results_dict)
+
+        assert not results_dict
+
+    # Verify that the pipeline finishes, rather than hanging, when the detector fails on
+    # the only image.
+    def test_predict_thread_pool_does_not_hang_when_only_image_fails(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            "speciesnet.multiprocessing.load_rgb_image",
+            lambda _fp: PreprocessedImage(np.zeros((1, 1, 3), dtype=np.uint8), 10, 10),
+        )
+
+        # Fake detector that always fails.
+        def _failing_predict(filepath: str, img: Any) -> dict:
+            del img
+            raise RuntimeError(f"boom on {filepath}")
+
+        model = self._build_mock_model(_failing_predict)
+        predictions_dict = self._run_predict_with_timeout(
+            model,
+            {"instances": [{"filepath": "bad.jpg"}]},
+        )
+
+        assert predictions_dict is not None
+        assert predictions_dict["predictions"] == [
+            {
+                "filepath": "bad.jpg",
+                "failures": [Failure.CLASSIFIER.name, Failure.DETECTOR.name],
+                "model_version": "test",
+            }
+        ]
+
+    # Verify that when the detector fails on one image, the pipeline finishes and the
+    # other images get full predictions.
+    def test_predict_thread_pool_completes_other_images_when_one_fails(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            "speciesnet.multiprocessing.load_rgb_image",
+            lambda _fp: PreprocessedImage(np.zeros((1, 1, 3), dtype=np.uint8), 10, 10),
+        )
+
+        # Fake detector that fails on one particular image, and returns a single animal
+        # detection for the others.
+        def _flaky_predict(filepath: str, img: Any) -> dict:
+            del img
+            if filepath == "bad.jpg":
+                raise RuntimeError("boom on bad.jpg")
+            return {
+                "filepath": filepath,
+                "detections": [
+                    {
+                        "category": "1",
+                        "label": "animal",
+                        "conf": 0.9,
+                        "bbox": [0.1, 0.1, 0.5, 0.5],
+                    }
+                ],
+            }
+
+        model = self._build_mock_model(_flaky_predict)
+        predictions_dict = self._run_predict_with_timeout(
+            model,
+            {
+                "instances": [
+                    {"filepath": "good_1.jpg"},
+                    {"filepath": "bad.jpg"},
+                    {"filepath": "good_2.jpg"},
+                ]
+            },
+        )
+
+        assert predictions_dict is not None
+        predictions = predictions_dict["predictions"]
+        assert [p["filepath"] for p in predictions] == [
+            "good_1.jpg",
+            "bad.jpg",
+            "good_2.jpg",
+        ]
+
+        assert predictions[1] == {
+            "filepath": "bad.jpg",
+            "failures": [Failure.CLASSIFIER.name, Failure.DETECTOR.name],
+            "model_version": "test",
+        }
+
+        for good_pred in (predictions[0], predictions[2]):
+            assert "failures" not in good_pred
+            assert len(good_pred["detections"]) == 1
+            assert good_pred["detections"][0]["processed_classification"] == {
+                "class": PLAINS_ZEBRA,
+                "score": 0.95,
+                "source": "classifier",
+            }

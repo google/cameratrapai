@@ -50,6 +50,7 @@ S3_TEST_IMG = "s3://us-west-2.opendata.source.coop/agentmorris/lila-wildlife/cal
 class TestModelInfo:
     """Tests for the ModelInfo dataclass."""
 
+    # Verify that the model's type is one of the known classifier types.
     def test_model_type(self, model_name: str) -> None:
         model_info = ModelInfo(model_name)
         assert model_info.type_ in {"always_crop", "full_image"}
@@ -58,6 +59,7 @@ class TestModelInfo:
 class TestPrepareInstancesDict:
     """Tests for the standardization of input formats."""
 
+    # The paths of the local test images, as strings.
     @pytest.fixture
     def filepaths_as_strings(self) -> list[str]:
         return [
@@ -79,24 +81,29 @@ class TestPrepareInstancesDict:
             "test_data/vehicle.jpg",
         ]
 
+    # The same paths, as Path objects.
     @pytest.fixture
     def filepaths_as_paths(self, filepaths_as_strings) -> list[Path]:
         return [Path(f) for f in filepaths_as_strings]
 
+    # The local test image folder, as a string.
     @pytest.fixture
     def folders_as_strings(self) -> list[str]:
         return [
             "test_data",
         ]
 
+    # The same folder, as a Path object.
     @pytest.fixture
     def folders_as_paths(self, folders_as_strings) -> list[Path]:
         return [Path(f) for f in folders_as_strings]
 
+    # An instances dict for the local test images.
     @pytest.fixture
     def instances_dict(self, filepaths_as_strings) -> dict:
         return {"instances": [{"filepath": f} for f in filepaths_as_strings]}
 
+    # The same instances dict, with a country set for every image.
     @pytest.fixture
     def instances_dict_portugal(self, filepaths_as_strings) -> dict:
         return {
@@ -109,6 +116,7 @@ class TestPrepareInstancesDict:
             ]
         }
 
+    # The same instances dict, with a country and admin1 region set for every image.
     @pytest.fixture
     def instances_dict_portugal_porto(self, filepaths_as_strings) -> dict:
         return {
@@ -122,6 +130,8 @@ class TestPrepareInstancesDict:
             ]
         }
 
+    # Verify that prepare_instances_dict() rejects calls with no input, or with more
+    # than one kind of input.
     def test_invalid_inputs(
         self, instances_dict, filepaths_as_strings, folders_as_paths
     ) -> None:
@@ -142,6 +152,8 @@ class TestPrepareInstancesDict:
                 folders=folders_as_paths,
             )
 
+    # Verify that an instances dict or instances JSON file is converted to the expected
+    # instances dict.
     def test_instances_conversion(self, instances_dict) -> None:
         assert prepare_instances_dict(instances_dict=instances_dict) == instances_dict
         assert (
@@ -155,6 +167,8 @@ class TestPrepareInstancesDict:
             == instances_dict
         )
 
+    # Verify that a list of filepaths, or a text file listing them, is converted to the
+    # expected instances dict.
     def test_filepaths_conversion(
         self, instances_dict, filepaths_as_strings, filepaths_as_paths
     ) -> None:
@@ -169,6 +183,8 @@ class TestPrepareInstancesDict:
             == instances_dict
         )
 
+    # Verify that a list of folders, or a text file listing them, is converted to the
+    # expected instances dict.
     def test_folders_conversion(
         self, instances_dict, folders_as_strings, folders_as_paths
     ) -> None:
@@ -183,12 +199,15 @@ class TestPrepareInstancesDict:
             == instances_dict
         )
 
+    # Verify that a given country is applied to every instance.
     def test_country_overwrites(self, instances_dict, instances_dict_portugal) -> None:
         assert (
             prepare_instances_dict(instances_dict=instances_dict, country="PRT")
             == instances_dict_portugal
         )
 
+    # Verify that a given admin1 region is applied to every instance, but only when a
+    # country is also given.
     def test_admin1_region_overwrites(
         self, instances_dict, instances_dict_portugal_porto
     ) -> None:
@@ -207,14 +226,18 @@ class TestPrepareInstancesDict:
 class TestFileExists:
     """Tests for the existence of files."""
 
+    # Verify that file_exists() detects present and missing local files.
     def test_local_file(self) -> None:
         assert file_exists("test_data/blank.jpg")
         assert not file_exists("test_data/missing.jpg")
 
+    # Verify that file_exists() detects present and missing files over HTTPS.
     def test_https_file(self) -> None:
         assert file_exists(HTTPS_TEST_IMG)
         assert not file_exists(HTTPS_TEST_IMG + "-invalid")
 
+    # Verify that file_exists() detects present and missing Azure files, accessed over
+    # HTTPS.
     @pytest.mark.az
     def test_az_via_https_file(self) -> None:
         # We can't test the `az://` scheme directly because it's a pseudo-URL scheme,
@@ -225,12 +248,14 @@ class TestFileExists:
         assert file_exists(AZ_VIA_HTTPS_TEST_IMG)
         assert not file_exists(AZ_VIA_HTTPS_TEST_DIR + "/missing.jpg")
 
+    # Verify that file_exists() detects present and missing Google Cloud Storage files.
     @pytest.mark.gs
     def test_gs_file(self) -> None:
         assert file_exists(GS_TEST_IMG)
         assert not file_exists("gs://missing.jpg")
         assert not file_exists(GS_TEST_DIR + "/missing.jpg")
 
+    # Verify that file_exists() detects present and missing Amazon S3 files.
     @pytest.mark.s3
     def test_s3_file(self) -> None:
         assert file_exists(S3_TEST_IMG)
@@ -241,46 +266,55 @@ class TestFileExists:
 class TestLoadRGBImage:
     """Tests for the image loading."""
 
+    # Verify that a valid image loads as RGB, at its full size.
     def test_valid_image(self) -> None:
         img = load_rgb_image("test_data/african_elephants.jpg")
         assert img
         assert img.size == (2048, 1536)
         assert img.mode == "RGB"
 
+    # Verify that loading a missing image returns None.
     def test_missing_image(self) -> None:
         img = load_rgb_image("test_data/missing.jpg")
         assert img is None
 
+    # Verify that a truncated image still loads as RGB, at its full size.
     def test_truncated_image(self) -> None:
         img = load_rgb_image("test_data/african_elephants_truncated_file.jpg")
         assert img
         assert img.size == (2048, 1536)
         assert img.mode == "RGB"
 
+    # Verify that an image with an EXIF orientation tag loads as RGB, with its
+    # orientation applied.
     def test_exif_transpose(self) -> None:
         img = load_rgb_image("test_data/african_elephants_with_exif_orientation.jpg")
         assert img
         assert img.size == (2048, 1536)
         assert img.mode == "RGB"
 
+    # Verify that a CMYK image is converted to RGB when loaded.
     def test_cmyk_image(self) -> None:
         img = load_rgb_image("test_data/african_elephants_cmyk.jpg")
         assert img
         assert img.size == (2048, 1536)
         assert img.mode == "RGB"
 
+    # Verify that a black-and-white image is converted to RGB when loaded.
     def test_bw_image(self) -> None:
         img = load_rgb_image("test_data/african_elephants_bw.jpg")
         assert img
         assert img.size == (2048, 1536)
         assert img.mode == "RGB"
 
+    # Verify that an image loads over HTTPS.
     def test_https_image(self) -> None:
         img = load_rgb_image(HTTPS_TEST_IMG)
         assert img
         assert img.size == (2048, 1494)
         assert img.mode == "RGB"
 
+    # Verify that an image loads from Azure, over HTTPS.
     @pytest.mark.az
     def test_az_via_https_image(self) -> None:
         # We can't test the `az://` scheme directly because it's a pseudo-URL scheme,
@@ -293,6 +327,7 @@ class TestLoadRGBImage:
         assert img.size == (2048, 1494)
         assert img.mode == "RGB"
 
+    # Verify that an image loads from Google Cloud Storage.
     @pytest.mark.gs
     def test_gs_image(self) -> None:
         img = load_rgb_image(GS_TEST_IMG)
@@ -300,6 +335,7 @@ class TestLoadRGBImage:
         assert img.size == (2048, 1494)
         assert img.mode == "RGB"
 
+    # Verify that an image loads from Amazon S3.
     @pytest.mark.s3
     def test_s3_image(self) -> None:
         img = load_rgb_image(S3_TEST_IMG)
@@ -311,6 +347,8 @@ class TestLoadRGBImage:
 class TestLoadPartialPredictions:
     """Tests for the loading of partial predictions."""
 
+    # Verify that no partial predictions are loaded when the predictions path is missing
+    # or isn't a file.
     def test_no_loading(self, tmp_path) -> None:
         valid_instances = [
             {"filepath": "a.jpg"},
@@ -323,6 +361,8 @@ class TestLoadPartialPredictions:
             valid_instances,
         )
 
+    # A predictions file in the current format, with a mix of failed and successful
+    # predictions.
     @pytest.fixture
     def valid_predictions_json(self, tmp_path) -> Generator[Path, None, None]:
         json_content = {
@@ -412,6 +452,9 @@ class TestLoadPartialPredictions:
         yield filepath
         filepath.unlink()
 
+    # Verify that successful partial predictions are loaded and their images skipped,
+    # failed ones are retried, and files with predictions for unknown images are
+    # rejected.
     def test_successful_loading(self, valid_predictions_json) -> None:
         valid_instances = [
             {"filepath": "g.jpg"},
@@ -468,6 +511,7 @@ class TestLoadPartialPredictions:
                 [{"filepath": "a.jpg"}],
             )
 
+    # A predictions file in the legacy output format.
     @pytest.fixture
     def legacy_predictions_json(self, tmp_path) -> Generator[Path, None, None]:
         json_content = {
@@ -493,10 +537,12 @@ class TestLoadPartialPredictions:
         yield filepath
         filepath.unlink()
 
+    # Verify that a predictions file in the legacy output format is rejected.
     def test_legacy_format_loading(self, legacy_predictions_json) -> None:
         with pytest.raises(RuntimeError, match="older output format"):
             load_partial_predictions(legacy_predictions_json, [{"filepath": "a.jpg"}])
 
+    # A predictions file that isn't valid JSON.
     @pytest.fixture
     def invalid_predictions_json(self, tmp_path) -> Generator[Path, None, None]:
         filepath = tmp_path / "invalid_predictions.json"
@@ -515,6 +561,7 @@ class TestLoadPartialPredictions:
         yield filepath
         filepath.unlink()
 
+    # Verify that loading a predictions file that isn't valid JSON fails.
     def test_failed_loading(self, invalid_predictions_json) -> None:
         # Python sets are not JSON serializable.
         with pytest.raises(json.JSONDecodeError):
@@ -524,6 +571,7 @@ class TestLoadPartialPredictions:
 class TestSavePredictions:
     """Tests for the saving of predictions."""
 
+    # Verify that saving predictions that can't be serialized to JSON fails.
     def test_failed_saving(self, tmp_path) -> None:
         # Python sets are not JSON serializable.
         predictions = {

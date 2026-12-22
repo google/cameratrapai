@@ -65,6 +65,7 @@ SAND_CAT_FC = "mammalia;carnivora;felidae;felis;margarita"
 # fmt: on
 
 
+# A small taxonomy map, keyed by full class string.
 @pytest.fixture
 def taxonomy_map():
     return {
@@ -85,6 +86,7 @@ def taxonomy_map():
     }
 
 
+# A small geofence map, with allow and block rules at several taxonomic levels.
 @pytest.fixture
 def geofence_map():
     return {
@@ -129,6 +131,8 @@ def geofence_map():
 class TestGeofenceUtils:
     """Tests for the geofence utility functions."""
 
+    # Verify that should_geofence_animal_classification() applies the allow and block
+    # rules, and doesn't geofence when the country is missing or the label has no rules.
     def test_should_geofence_animal_classification(self, geofence_map) -> None:
 
         # Test when country is not provided.
@@ -237,6 +241,7 @@ class TestGeofenceUtils:
             enable_geofence=True,
         )
 
+    # Verify that nothing is geofenced when geofencing is disabled.
     def test_should_geofence_animal_classification_disabled(self, geofence_map) -> None:
 
         # Test when country is not provided.
@@ -345,6 +350,9 @@ class TestGeofenceUtils:
             enable_geofence=False,
         )
 
+    # Verify that roll_up_labels_to_first_matching_level() rolls predictions up to the
+    # first requested taxonomic level with a high enough combined score, accounting for
+    # blank scores and geofencing, and rejects invalid levels.
     def test_roll_up_labels_to_first_matching_level(
         self, taxonomy_map, geofence_map
     ) -> None:
@@ -561,6 +569,8 @@ class TestGeofenceUtils:
                 enable_geofence=True,
             )
 
+    # Verify that geofence_animal_classification() keeps an allowed prediction, and
+    # rolls a disallowed one up to an allowed ancestor.
     def test_geofence_animal_classification(self, taxonomy_map, geofence_map) -> None:
         # pylint: disable=unnecessary-lambda-assignment
 

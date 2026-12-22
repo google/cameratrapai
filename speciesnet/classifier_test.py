@@ -46,18 +46,23 @@ THOMSONS_GAZELLE = "dc5dbe17-a8ca-40a6-ac6a-3b6b1d63e6d6;mammalia;artiodactyla;b
 class TestClassifier:
     """Tests for the classifier component."""
 
+    # The classifier component of the model under test.
     @pytest.fixture(scope="class")
     def classifier(self, model_name: str) -> SpeciesNetClassifier:
         return SpeciesNetClassifier(model_name)
 
+    # A solid green image, with the size given in its name.
     @pytest.fixture
     def img_green_w40_h100(self) -> PIL.Image.Image:
         return PIL.Image.new("RGB", (40, 100), color=(0, 255, 0))
 
+    # A solid green image, with the size given in its name.
     @pytest.fixture
     def img_green_w100_h700(self) -> PIL.Image.Image:
         return PIL.Image.new("RGB", (100, 700), color=(0, 255, 0))
 
+    # An image with red, green and blue horizontal bands, with the sizes given in its
+    # name.
     @pytest.fixture
     def img_red_green_blue_w100_h150_h700_h150(self) -> PIL.Image.Image:
         img_red = PIL.Image.new("RGB", (100, 150), color=(255, 0, 0))
@@ -69,10 +74,13 @@ class TestClassifier:
         img.paste(img_blue, (0, 850))
         return img
 
+    # A solid green image, with the size given in its name.
     @pytest.fixture
     def img_green_w100_h2000(self) -> PIL.Image.Image:
         return PIL.Image.new("RGB", (100, 2000), color=(0, 255, 0))
 
+    # An image with red, green and blue horizontal bands, with the sizes given in its
+    # name.
     @pytest.fixture
     def img_red_green_blue_w100_h200_h2000_h200(self) -> PIL.Image.Image:
         img_red = PIL.Image.new("RGB", (100, 200), color=(255, 0, 0))
@@ -84,10 +92,13 @@ class TestClassifier:
         img.paste(img_blue, (0, 2200))
         return img
 
+    # A solid green image, with the size given in its name.
     @pytest.fixture
     def img_green_w480_h480(self) -> PIL.Image.Image:
         return PIL.Image.new("RGB", (480, 480), color=(0, 255, 0))
 
+    # Verify that preprocessing crops the image as expected (to each bounding box, or by
+    # trimming the top and bottom for whole-image models), with and without resizing.
     def test_preprocess(  # pylint: disable=too-many-positional-arguments
         self,
         classifier,
@@ -236,6 +247,9 @@ class TestClassifier:
             assert preprocessed.arr.shape == (480, 480, 3)
             assert_array_equal(preprocessed.arr, img_green_w480_h480)
 
+    # Verify that predict() reports a failure for a missing image, no classifications
+    # when there are no crops, and sorted classifications with the requested number of
+    # classes for each crop.
     def test_predict(self, classifier, img_green_w480_h480) -> None:
 
         filepath = "missing.jpg"
@@ -282,6 +296,8 @@ class TestClassifier:
             classifier.labels
         )
 
+    # The classifier's classifications for one test image and bounding box, along with
+    # the expected top class.
     @pytest.fixture(
         # Expected classifications.
         params=[
@@ -376,6 +392,8 @@ class TestClassifier:
             label,
         )
 
+    # Verify that the top class for each test image is the expected one, and that scores
+    # are sorted.
     def test_classifications(self, predicted_vs_expected) -> None:
         classifications, label = predicted_vs_expected
         assert classifications["classes"][0] == label
