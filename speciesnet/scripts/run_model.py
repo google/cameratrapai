@@ -32,6 +32,7 @@ from speciesnet import only_one_true
 from speciesnet import SpeciesNet
 from speciesnet.constants import DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
 from speciesnet.constants import DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
+from speciesnet.geofence_utils import normalize_location_code
 from speciesnet.utils import load_json
 from speciesnet.utils import load_partial_predictions
 from speciesnet.utils import prepare_instances_dict
@@ -363,16 +364,17 @@ def main(argv: list[str]) -> None:
     else:
         components = "all"
 
-    # Validate region code formatting.
-    if _COUNTRY.value:
-        if not isinstance(_COUNTRY.value, str) or len(_COUNTRY.value) != 3:
-            raise ValueError(f"Invalid three-letter country code {str(_COUNTRY.value)}")
-    if _ADMIN1_REGION.value:
-        if not isinstance(_ADMIN1_REGION.value, str) or len(_ADMIN1_REGION.value) != 2:
-            raise ValueError(
-                f"Invalid two-letter region code {str(_ADMIN1_REGION.value)}"
-            )
-
+    # Normalize and validate region code formatting.
+    country = normalize_location_code(_COUNTRY.value)
+    admin1_region = normalize_location_code(_ADMIN1_REGION.value)
+    if country and len(country) != 3:
+        raise ValueError(f"Invalid three-letter country code {country}")
+    if admin1_region and len(admin1_region) != 2:
+        raise ValueError(f"Invalid two-letter region code {admin1_region}")
+    if admin1_region and not country:
+        raise ValueError(
+            f"Cannot specify --{_ADMIN1_REGION.name} without --{_COUNTRY.name}."
+        )
     # Check for valid inputs.
     inputs = [_INSTANCES_JSON, _FILEPATHS, _FILEPATHS_TXT, _FOLDERS, _FOLDERS_TXT]
     inputs_names = [f"--{i.name}" for i in inputs]
@@ -391,8 +393,8 @@ def main(argv: list[str]) -> None:
         filepaths_txt=_FILEPATHS_TXT.value,
         folders=list(_FOLDERS.value) if _FOLDERS.value else None,
         folders_txt=_FOLDERS_TXT.value,
-        country=_COUNTRY.value,
-        admin1_region=_ADMIN1_REGION.value,
+        country=country,
+        admin1_region=admin1_region,
     )
 
     # Check the compatibility of output predictions with existing partial predictions.
@@ -494,6 +496,9 @@ def main(argv: list[str]) -> None:
         multiprocessing=(run_mode == "multi_process"),
         force_model_download=_FORCE_MODEL_DOWNLOAD.value,
     )
+    if hasattr(model, "ensemble") and (country or admin1_region):
+        model.ensemble.validate_location(country, admin1_region)
+
     if hasattr(model, "classifier") and not hasattr(model, "detector"):
         if not model.whole_image_classifier and not local_file_exists(
             _DETECTIONS_JSON.value

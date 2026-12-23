@@ -115,6 +115,12 @@ class SpeciesNetLitAPI(ls.LitAPI):
             filepath = instance["filepath"]
             if not file_exists(filepath):
                 raise HTTPException(400, f"Cannot access filepath: `{filepath}`")
+            try:
+                self.model.ensemble.validate_location(
+                    instance.get("country"), instance.get("admin1_region")
+                )
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
         return request
 
     def _propagate_extra_fields(

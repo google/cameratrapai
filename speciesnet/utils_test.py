@@ -222,6 +222,38 @@ class TestPrepareInstancesDict:
             == instances_dict_portugal_porto
         )
 
+    # Verify that prepare_instances_dict() normalizes location codes without
+    # mutating the caller's input dictionary.
+    def test_location_code_normalization(self) -> None:
+        original = {
+            "instances": [
+                {"filepath": "a.jpg", "country": " ind "},
+                {"filepath": "b.jpg", "country": "usa", "admin1_region": " ca "},
+                {"filepath": "c.jpg", "country": "   "},
+            ]
+        }
+        result = prepare_instances_dict(instances_dict=original)
+        assert result == {
+            "instances": [
+                {"filepath": "a.jpg", "country": "IND"},
+                {"filepath": "b.jpg", "country": "USA", "admin1_region": "CA"},
+                {"filepath": "c.jpg", "country": None},
+            ]
+        }
+        # Ensure caller's original dict was not mutated.
+        assert original["instances"][0]["country"] == " ind "
+
+        overwritten = prepare_instances_dict(
+            filepaths=["a.jpg"],
+            country=" usa ",
+            admin1_region=" ny ",
+        )
+        assert overwritten == {
+            "instances": [
+                {"filepath": "a.jpg", "country": "USA", "admin1_region": "NY"}
+            ]
+        }
+
 
 class TestFileExists:
     """Tests for the existence of files."""

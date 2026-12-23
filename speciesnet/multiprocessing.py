@@ -1607,6 +1607,24 @@ class SpeciesNet:
             max_classifications_per_detection=max_classifications_per_detection,
         )
 
+    def _validate_locations(
+        self,
+        instances_dict: dict,
+        country: Optional[str] = None,
+        admin1_region: Optional[str] = None,
+    ) -> None:
+        """Validates unique location codes against the loaded geofence."""
+        locations: set[tuple[Optional[str], Optional[str]]] = set()
+        if country is not None or admin1_region is not None:
+            locations.add((country, admin1_region))
+        for instance in instances_dict["instances"]:
+            inst_country = instance.get("country")
+            inst_region = instance.get("admin1_region")
+            if inst_country is not None or inst_region is not None:
+                locations.add((inst_country, inst_region))
+        if locations:
+            self.ensemble.validate_locations(list(locations))
+
     def predict(
         self,
         *,
@@ -1642,6 +1660,7 @@ class SpeciesNet:
             country,
             admin1_region,
         )
+        self._validate_locations(instances_dict, country, admin1_region)
         classification_kwargs = {
             "detection_threshold_for_classification": (
                 detection_threshold_for_classification
@@ -1806,6 +1825,7 @@ class SpeciesNet:
             country,
             admin1_region,
         )
+        self._validate_locations(instances_dict, country, admin1_region)
         return self._ensemble_using_single_thread(
             instances_dict,
             classifications_dict=classifications_dict,

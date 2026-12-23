@@ -84,3 +84,11 @@ class TestFindAdmin1Region:
         assert admin1(country="AUS", latitude=-23, longitude=133) is None
         assert admin1(country="BRA", latitude=0, longitude=0) is None
         assert admin1(country="BRA", latitude=-8, longitude=-56) is None
+
+    # Verify that country and admin1_region lookups are case-insensitive.
+    def test_case_insensitive_location_codes(self) -> None:
+        assert admin1(country="usa", latitude=37, longitude=-119) == "CA"
+        assert admin1(country="  uSa  ", latitude=65, longitude=-150) == "AK"
+        assert admin1(country="usa", admin1_region=" ca ") == "CA"
+        assert admin1(country="ind", admin1_region="ka") == "KA"
+        assert admin1(country="   ", latitude=37, longitude=-119) is None

@@ -723,3 +723,34 @@ class TestEnsemble:
                     "Missing from geofence: \n" + "\n".join(sorted(missing_ancestors))
                 )
             )
+
+    # Verify that validate_location() checks codes against the loaded geofence,
+    # refreshes when geofence_map changes, and skips checks when disabled.
+    def test_validate_location(self, ensemble, monkeypatch) -> None:
+        assert ensemble.validate_location(None, None) == (None, None)
+        assert ensemble.validate_location("ind") == ("IND", None)
+        assert ensemble.validate_location(" usa ", " ca ") == ("USA", "CA")
+
+        for country, region in [
+            ("XYZ", None),
+            ("ENG", None),
+            ("USA", "XX"),
+            ("IND", "KA"),
+            (None, "CA"),
+        ]:
+            with pytest.raises(ValueError):
+                ensemble.validate_location(country, region)
+
+        # Updating geofence_map refreshes the cached valid location sets.
+        monkeypatch.setattr(
+            ensemble,
+            "geofence_map",
+            {"mammalia;;;;": {"allow": {"ZZZ": ["QQ"]}}},
+        )
+        assert ensemble.validate_location("zzz", "qq") == ("ZZZ", "QQ")
+        with pytest.raises(ValueError):
+            ensemble.validate_location("IND")
+
+        # Disabled geofencing still normalizes but skips membership validation.
+        monkeypatch.setattr(ensemble, "enable_geofence", False)
+        assert ensemble.validate_location("xyz", "zz") == ("XYZ", "ZZ")

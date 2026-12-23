@@ -1,4 +1,4 @@
-# Copyright 2024 Google LLC
+# Copyright 2024 Googl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,9 +18,12 @@
 
 import pytest
 
+from speciesnet.geofence_utils import extract_valid_geofence_locations
 from speciesnet.geofence_utils import geofence_animal_classification
+from speciesnet.geofence_utils import normalize_location_code
 from speciesnet.geofence_utils import roll_up_labels_to_first_matching_level
 from speciesnet.geofence_utils import should_geofence_animal_classification
+from speciesnet.geofence_utils import validate_geofence_location
 
 # fmt: off
 # pylint: disable=line-too-long
@@ -625,4 +628,89 @@ class TestGeofenceUtils:
             CARNIVORA_ORDER,
             pytest.approx(0.8),
             "classifier+geofence+rollup_to_order",
+        )
+
+    # Verify that location codes are stripped, uppercased, and type-checked.
+    def test_normalize_location_code(self) -> None:
+        assert normalize_location_code(None) is None
+        assert normalize_location_code("") is None
+        assert normalize_location_code("   ") is None
+        assert normalize_location_code("ind") == "IND"
+        assert normalize_location_code("  uSa \t") == "USA"
+        assert normalize_location_code(" ca ") == "CA"
+
+        with pytest.raises(ValueError):
+            normalize_location_code(123)  # type: ignore
+
+    # Verify that valid countries and admin1 regions are extracted from both
+    # allow and block geofence rules.
+    def test_extract_valid_geofence_locations(self) -> None:
+        # Covers both allow+block format (4.0.3a) and allow-only format (4.1).
+        geofence_map = {
+            "mammalia;carnivora;felidae;panthera;leo": {
+                "allow": {"KEN": [], "USA": ["CA", "TX"]},
+                "block": {"IND": [], "USA": ["NY"]},
+            },
+            "mammalia;artiodactyla;bovidae;;": {
+                "allow": {"BRA": []},
+            },
+        }
+        valid_countries, valid_admin1_regions = extract_valid_geofence_locations(
+            geofence_map
+        )
+        assert valid_countries == {"KEN", "USA", "IND", "BRA"}
+        assert valid_admin1_regions == {"USA": {"CA", "TX", "NY"}}
+
+    # Verify that location validation accepts supported codes and rejects
+    # unsupported country or admin1_region combinations.
+    def test_validate_geofence_location(self) -> None:
+        valid_countries = {"IND", "USA"}
+        valid_admin1_regions = {"USA": {"CA", "NY"}}
+
+        assert validate_geofence_location(
+            None, None, valid_countries, valid_admin1_regions
+        ) == (None, None)
+        assert validate_geofence_location(
+            "  ", "", valid_countries, valid_admin1_regions
+        ) == (None, None)
+        assert validate_geofence_location(
+            "ind", None, valid_countries, valid_admin1_regions
+        ) == ("IND", None)
+        assert validate_geofence_location(
+            " usa ", " ca ", valid_countries, valid_admin1_regions
+        ) == ("USA", "CA")
+
+        with pytest.raises(ValueError, match="XYZ"):
+            validate_geofence_location(
+                "xyz", None, valid_countries, valid_admin1_regions
+            )
+        with pytest.raises(ValueError, match="XX"):
+            validate_geofence_location(
+                "USA", "xx", valid_countries, valid_admin1_regions
+            )
+        with pytest.raises(ValueError, match="no admin1_region rules"):
+            validate_geofence_location(
+                "IND", "ka", valid_countries, valid_admin1_regions
+            )
+        with pytest.raises(ValueError, match="without a country"):
+            validate_geofence_location(
+                None, "ca", valid_countries, valid_admin1_regions
+            )
+
+    # Verify that geofence matching handles lowercase and padded codes.
+    def test_geofence_case_insensitive_codes(self) -> None:
+        geofence_map = {
+            "mammalia;carnivora;felidae;panthera;leo": {
+                "allow": {"IND": [], "USA": ["CA"]},
+                "block": {"USA": ["NY"]},
+            }
+        }
+        assert not should_geofence_animal_classification(
+            LION, "ind", None, geofence_map, True
+        )
+        assert not should_geofence_animal_classification(
+            LION, "  usa ", " ca ", geofence_map, True
+        )
+        assert should_geofence_animal_classification(
+            LION, "usa", "ny", geofence_map, True
         )

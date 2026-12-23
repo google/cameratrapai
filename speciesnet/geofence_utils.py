@@ -31,6 +31,81 @@ PredictionSourceType = str
 PredictionType = tuple[PredictionLabelType, PredictionScoreType, PredictionSourceType]
 
 
+def normalize_location_code(code: Optional[str]) -> Optional[str]:
+    """Normalizes a country or admin1_region code to stripped uppercase.
+
+    Returns `None` for `None` or empty/whitespace-only strings.
+    """
+
+    if code is None:
+        return None
+    if not isinstance(code, str):
+        raise ValueError(f"Invalid location code {code!r}: expected a string.")
+    normalized = code.strip().upper()
+    return normalized or None
+
+
+def extract_valid_geofence_locations(
+    geofence_map: dict,
+) -> tuple[set[str], dict[str, set[str]]]:
+    """Extracts all country and per-country admin1_region codes from a geofence map."""
+
+    valid_countries: set[str] = set()
+    valid_admin1_regions: dict[str, set[str]] = {}
+    for rules in geofence_map.values():
+        if not isinstance(rules, dict):
+            continue
+        for rule_type in ("allow", "block"):
+            country_rules = rules.get(rule_type)
+            if not isinstance(country_rules, dict):
+                continue
+            for country, regions in country_rules.items():
+                valid_countries.add(country)
+                if regions:
+                    valid_admin1_regions.setdefault(country, set()).update(regions)
+    return valid_countries, valid_admin1_regions
+
+
+def validate_geofence_location(
+    country: Optional[str],
+    admin1_region: Optional[str],
+    valid_countries: set[str],
+    valid_admin1_regions: dict[str, set[str]],
+) -> tuple[Optional[str], Optional[str]]:
+    """Normalizes and validates country and admin1_region against geofence codes."""
+
+    norm_country = normalize_location_code(country)
+    norm_region = normalize_location_code(admin1_region)
+
+    if norm_region and not norm_country:
+        raise ValueError(
+            f"Cannot specify admin1_region '{norm_region}' without a country code."
+        )
+    if not norm_country:
+        return None, None
+
+    if norm_country not in valid_countries:
+        raise ValueError(
+            f"Country code '{norm_country}' is not supported by the loaded geofence."
+        )
+
+    if norm_region:
+        supported_regions = valid_admin1_regions.get(norm_country, set())
+        if not supported_regions:
+            raise ValueError(
+                f"Region code '{norm_region}' is not supported for country "
+                f"'{norm_country}' in the loaded geofence "
+                f"(no admin1_region rules exist for '{norm_country}')."
+            )
+        if norm_region not in supported_regions:
+            raise ValueError(
+                f"Region code '{norm_region}' is not supported for country "
+                f"'{norm_country}' in the loaded geofence."
+            )
+
+    return norm_country, norm_region
+
+
 def should_geofence_animal_classification(
     label: str,
     country: Optional[str],
@@ -45,10 +120,12 @@ def should_geofence_animal_classification(
             Animal label to check geofence rules for.
         country:
             Country (in ISO 3166-1 alpha-3 format) to check geofence rules for.
+            Case-insensitive; leading and trailing whitespace is ignored.
             Optional.
         admin1_region:
             First-level administrative division (in ISO 3166-2 format) to check
-            geofence rules for. Optional.
+            geofence rules for. Case-insensitive; leading and trailing whitespace
+            is ignored. Optional.
         geofence_map:
             Dictionary mapping full class strings to geofence rules.
         enable_geofence:
@@ -56,18 +133,26 @@ def should_geofence_animal_classification(
 
     Returns:
         A boolean indicating whether to geofence given animal prediction.
+
+    Raises:
+        ValueError:
+            If `country` or `admin1_region` is not a string or has an invalid
+            length after normalization.
     """
 
     # Do not geofence if geofencing is disabled.
     if not enable_geofence:
         return False
 
+    country = normalize_location_code(country)
+    admin1_region = normalize_location_code(admin1_region)
+
     # Do not geofence if country was not provided.
     if not country:
         return False
 
-    # We are only checking basic validity of the region codse here, we are
-    # not confirming that they are valid countries/states.
+    # Check basic formatting here; full validation against the loaded geofence
+    # is performed by validate_geofence_location().
     if len(country) != 3:
         raise ValueError(f"Invalid country code {country}")
 

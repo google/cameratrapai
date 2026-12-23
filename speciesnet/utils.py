@@ -45,6 +45,7 @@ from speciesnet.constants import Detection
 from speciesnet.constants import Failure
 from speciesnet.constants import FORMAT_VERSION
 from speciesnet.constants import OUTPUT_NUM_DECIMALS
+from speciesnet.geofence_utils import normalize_location_code
 
 StrPath = Union[str, Path]
 
@@ -381,17 +382,27 @@ def prepare_instances_dict(  # pylint: disable=too-many-positional-arguments
     def _enforce_location(
         instances_dict: dict, country: Optional[str], admin1_region: Optional[str]
     ) -> dict:
-        if not country:
-            return instances_dict
-        location_dict = {"country": country}
-        if admin1_region:
-            location_dict["admin1_region"] = admin1_region
-        return {
-            "instances": [
-                instance_dict | location_dict
-                for instance_dict in instances_dict["instances"]
-            ]
-        }
+        norm_country = normalize_location_code(country)
+        norm_region = normalize_location_code(admin1_region)
+        location_dict = {}
+        if norm_country:
+            location_dict["country"] = norm_country
+            if norm_region:
+                location_dict["admin1_region"] = norm_region
+
+        normalized_instances = []
+        for instance_dict in instances_dict["instances"]:
+            updated = dict(instance_dict)
+            if "country" in updated:
+                updated["country"] = normalize_location_code(updated["country"])
+            if "admin1_region" in updated:
+                updated["admin1_region"] = normalize_location_code(
+                    updated["admin1_region"]
+                )
+            if location_dict:
+                updated |= location_dict
+            normalized_instances.append(updated)
+        return {"instances": normalized_instances}
 
     inputs_str = (
         "["

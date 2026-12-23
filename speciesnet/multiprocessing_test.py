@@ -610,3 +610,44 @@ class TestDetectorErrorHandling:
                 "score": 0.95,
                 "source": "classifier",
             }
+
+    # Verify that predict() and ensemble_from_past_runs() reject invalid
+    # location codes before invoking detector or classifier inference.
+    def test_predict_validates_locations_before_inference(self) -> None:
+        model = self._build_mock_model(
+            lambda filepath, img: {"filepath": filepath, "detections": []}
+        )
+        model.ensemble.enable_geofence = True
+        model.ensemble.geofence_map = {
+            "mammalia;;;;": {"allow": {"IND": [], "USA": ["CA"]}}
+        }
+
+        with pytest.raises(ValueError, match="XYZ"):
+            model.predict(
+                instances_dict={"instances": [{"filepath": "a.jpg", "country": "xyz"}]},
+                run_mode="single_thread",
+            )
+        with pytest.raises(ValueError, match="XX"):
+            model.predict(
+                instances_dict={"instances": [{"filepath": "a.jpg"}]},
+                country="usa",
+                admin1_region="xx",
+                run_mode="single_thread",
+            )
+        with pytest.raises(ValueError, match="no admin1_region rules"):
+            model.predict(
+                instances_dict={"instances": [{"filepath": "a.jpg"}]},
+                country="ind",
+                admin1_region="ka",
+                run_mode="single_thread",
+            )
+        with pytest.raises(ValueError, match="XYZ"):
+            model.ensemble_from_past_runs(
+                instances_dict={"instances": [{"filepath": "a.jpg", "country": "XYZ"}]},
+                classifications_dict={},
+                detections_dict={},
+            )
+
+        # Validation failed fast before detector or classifier were ever invoked.
+        assert not model.detector.mock_calls  # type: ignore
+        assert not model.classifier.mock_calls  # type: ignore

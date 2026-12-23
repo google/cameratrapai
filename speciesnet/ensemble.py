@@ -32,8 +32,11 @@ from speciesnet.constants import Detection
 from speciesnet.constants import Failure
 from speciesnet.constants import NUM_CLASSIFICATIONS_FOR_ENSEMBLE
 from speciesnet.ensemble_prediction_combiner import combine_predictions
+from speciesnet.geofence_utils import extract_valid_geofence_locations
 from speciesnet.geofence_utils import geofence_animal_classification
+from speciesnet.geofence_utils import normalize_location_code
 from speciesnet.geofence_utils import roll_up_labels_to_first_matching_level
+from speciesnet.geofence_utils import validate_geofence_location
 from speciesnet.utils import ModelInfo
 from speciesnet.utils import whole_image_detection
 
@@ -183,6 +186,46 @@ class SpeciesNetEnsemble:
             geofence_map = json.load(fp)
         return geofence_map
 
+    @property
+    def geofence_map(self) -> dict:
+        """Returns the loaded geofence map."""
+        return self._geofence_map
+
+    @geofence_map.setter
+    def geofence_map(self, value: dict) -> None:
+        self._geofence_map = value
+        (
+            self._valid_countries,
+            self._valid_admin1_regions,
+        ) = extract_valid_geofence_locations(value)
+
+    def validate_location(
+        self,
+        country: Optional[str],
+        admin1_region: Optional[str] = None,
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Normalizes and validates country/admin1_region against the geofence."""
+        norm_country = normalize_location_code(country)
+        norm_region = normalize_location_code(admin1_region)
+        if not self.enable_geofence:
+            return norm_country, norm_region
+        return validate_geofence_location(
+            norm_country,
+            norm_region,
+            self._valid_countries,
+            self._valid_admin1_regions,
+        )
+
+    def validate_locations(
+        self,
+        locations: list[tuple[Optional[str], Optional[str]]],
+    ) -> None:
+        """Validates a batch of (country, admin1_region) pairs against the geofence."""
+        if not self.enable_geofence:
+            return
+        for country, admin1_region in locations:
+            self.validate_location(country, admin1_region)
+
     def combine(  # pylint: disable=too-many-positional-arguments
         self,
         filepaths: list[str],
@@ -303,6 +346,9 @@ class SpeciesNetEnsemble:
                 else:
                     output_detections = [dict(det) for det in detections]
 
+            norm_country = normalize_location_code(geolocation.get("country"))
+            norm_region = normalize_location_code(geolocation.get("admin1_region"))
+
             # Ensemble each classified detection.
             if pairs and output_detections is not None:
                 processed_classifications = self.prediction_combiner(
@@ -314,8 +360,8 @@ class SpeciesNetEnsemble:
                         for idx, _ in pairs
                     ],
                     detections=[det for _, det in pairs],
-                    country=geolocation.get("country"),
-                    admin1_region=geolocation.get("admin1_region"),
+                    country=norm_country,
+                    admin1_region=norm_region,
                     taxonomy_map=self.taxonomy_map,
                     geofence_map=self.geofence_map,
                     enable_geofence=self.enable_geofence,
@@ -338,8 +384,8 @@ class SpeciesNetEnsemble:
                 "failures": (
                     [f.name for f in Failure if f in failure] if failure else None
                 ),
-                "country": geolocation.get("country"),
-                "admin1_region": geolocation.get("admin1_region"),
+                "country": norm_country,
+                "admin1_region": norm_region,
                 "latitude": geolocation.get("latitude"),
                 "longitude": geolocation.get("longitude"),
                 "detections": output_detections,

@@ -22,6 +22,8 @@ from typing import Optional
 
 import reverse_geocoder as rg
 
+from speciesnet.geofence_utils import normalize_location_code
+
 US_COUNTRY_CODES_ALPHA_2_TO_ALPHA_3 = {  # ISO 3166-1 Alpha-2 => ISO 3166-1 Alpha-3
     "US": "USA",  # United States of America
     "AS": "ASM",  # American Samoa
@@ -113,9 +115,12 @@ def find_admin1_region(
 
     Args:
         country:
-            Country in ISO 3166-1 alpha-3 format. Optional.
+            Country in ISO 3166-1 alpha-3 format. Case-insensitive; leading and
+            trailing whitespace is ignored. Optional.
         admin1_region:
-            First-level administrative division in ISO 3166-2 format. Optional.
+            First-level administrative division in ISO 3166-2 format.
+            Case-insensitive; leading and trailing whitespace is ignored.
+            Optional.
         latitude:
             Float value representing latitude. Optional.
         longitude:
@@ -125,7 +130,14 @@ def find_admin1_region(
         First-level administrative division in ISO 3166-2 format. If no matching admin1
         region is found (e.g. due to missing country, latitude or longitude, or due to
         country not supported), return `None`.
+
+    Raises:
+        ValueError:
+            If `country` or `admin1_region` is not a string.
     """
+
+    country = normalize_location_code(country)
+    admin1_region = normalize_location_code(admin1_region)
 
     if country and admin1_region:
         return admin1_region
