@@ -65,10 +65,12 @@ def draw_bboxes(img: PIL.Image.Image, detections: list[dict]) -> PIL.Image.Image
     overlay = PIL.Image.new("RGBA", img.size, (255, 255, 255, 0))
     draw = PIL.ImageDraw.Draw(overlay)
 
-    # Draw bounding boxes in reversed order, from the least confident to the most
-    # confident, to make sure that the latter is always on top.
+    # Draw bounding boxes in order from least to most confident, so more
+    # confident boxes appear on top.
     for detection in reversed(detections):
         label = detection["label"]
+        if label == Detection.WHOLE_IMAGE.value:
+            continue
         score = detection["conf"]
         bbox = BBox(*detection["bbox"])
 
