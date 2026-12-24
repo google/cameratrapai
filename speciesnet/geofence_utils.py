@@ -62,6 +62,11 @@ def should_geofence_animal_classification(
     if not enable_geofence:
         return False
 
+    if country is not None:
+        country = country.upper().strip()
+    if admin1_region is not None:
+        admin1_region = admin1_region.upper().strip()
+
     # Do not geofence if country was not provided.
     if not country:
         return False
