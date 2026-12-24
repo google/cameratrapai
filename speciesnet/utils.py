@@ -400,6 +400,8 @@ def prepare_instances_dict(  # pylint: disable=too-many-positional-arguments
                     updated["admin1_region"]
                 )
             if location_dict:
+                if updated.get("country") not in (None, location_dict["country"]):
+                    updated.pop("admin1_region", None)
                 updated |= location_dict
             normalized_instances.append(updated)
         return {"instances": normalized_instances}

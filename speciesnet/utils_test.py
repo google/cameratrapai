@@ -254,6 +254,23 @@ class TestPrepareInstancesDict:
             ]
         }
 
+    # Verify that overriding the country drops a stale admin1_region, while
+    # overriding with the same country (even in different case) preserves it.
+    def test_country_overwrite_drops_stale_admin1_region(self) -> None:
+        usa_instances = {
+            "instances": [
+                {"filepath": "a.jpg", "country": "usa", "admin1_region": "ca"},
+            ]
+        }
+        assert prepare_instances_dict(instances_dict=usa_instances, country="GBR") == {
+            "instances": [{"filepath": "a.jpg", "country": "GBR"}]
+        }
+        assert prepare_instances_dict(instances_dict=usa_instances, country="USA") == {
+            "instances": [
+                {"filepath": "a.jpg", "country": "USA", "admin1_region": "CA"}
+            ]
+        }
+
 
 class TestFileExists:
     """Tests for the existence of files."""

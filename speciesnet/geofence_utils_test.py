@@ -23,7 +23,9 @@ from speciesnet.geofence_utils import geofence_animal_classification
 from speciesnet.geofence_utils import normalize_location_code
 from speciesnet.geofence_utils import roll_up_labels_to_first_matching_level
 from speciesnet.geofence_utils import should_geofence_animal_classification
+from speciesnet.geofence_utils import US_TERRITORY_ADMIN1_CODES
 from speciesnet.geofence_utils import validate_geofence_location
+from speciesnet.geolocation import US_COUNTRY_CODES_ALPHA_2
 
 # fmt: off
 # pylint: disable=line-too-long
@@ -714,3 +716,22 @@ class TestGeofenceUtils:
         assert should_geofence_animal_classification(
             LION, "usa", "ny", geofence_map, True
         )
+
+    # Verify that US territory codes returned by geolocation.find_admin1_region()
+    # are accepted for USA, stay in sync with geolocation.py, and are rejected for
+    # non-USA countries.
+    def test_validate_geofence_location_us_territories(self) -> None:
+        valid_countries = {"USA", "IND"}
+        valid_regions = {"USA": {"CA", "NY"}}
+
+        assert US_TERRITORY_ADMIN1_CODES == set(US_COUNTRY_CODES_ALPHA_2) - {"US"}
+        for territory in ("PR", "GU", "AS", "MP", "UM", "VI"):
+            assert validate_geofence_location(
+                "USA", territory, valid_countries, valid_regions
+            ) == ("USA", territory)
+            assert validate_geofence_location(
+                "usa", f" {territory.lower()} ", valid_countries, valid_regions
+            ) == ("USA", territory)
+
+        with pytest.raises(ValueError):
+            validate_geofence_location("IND", "PR", valid_countries, valid_regions)

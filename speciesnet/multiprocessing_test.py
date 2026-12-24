@@ -622,9 +622,14 @@ class TestDetectorErrorHandling:
             "mammalia;;;;": {"allow": {"IND": [], "USA": ["CA"]}}
         }
 
-        with pytest.raises(ValueError, match="XYZ"):
+        with pytest.raises(ValueError, match=r"XYZ.*filepath: 'bad\.jpg'"):
             model.predict(
-                instances_dict={"instances": [{"filepath": "a.jpg", "country": "xyz"}]},
+                instances_dict={
+                    "instances": [
+                        {"filepath": "ok.jpg", "country": "usa", "admin1_region": "pr"},
+                        {"filepath": "bad.jpg", "country": "xyz"},
+                    ]
+                },
                 run_mode="single_thread",
             )
         with pytest.raises(ValueError, match="XX"):
@@ -641,7 +646,7 @@ class TestDetectorErrorHandling:
                 admin1_region="ka",
                 run_mode="single_thread",
             )
-        with pytest.raises(ValueError, match="XYZ"):
+        with pytest.raises(ValueError, match=r"XYZ.*filepath: 'a\.jpg'"):
             model.ensemble_from_past_runs(
                 instances_dict={"instances": [{"filepath": "a.jpg", "country": "XYZ"}]},
                 classifications_dict={},

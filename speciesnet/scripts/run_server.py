@@ -120,7 +120,7 @@ class SpeciesNetLitAPI(ls.LitAPI):
                     instance.get("country"), instance.get("admin1_region")
                 )
             except ValueError as exc:
-                raise HTTPException(400, str(exc)) from exc
+                raise HTTPException(400, f"{exc} (filepath: '{filepath}')") from exc
         return request
 
     def _propagate_extra_fields(

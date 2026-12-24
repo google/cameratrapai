@@ -30,6 +30,10 @@ PredictionScoreType = float
 PredictionSourceType = str
 PredictionType = tuple[PredictionLabelType, PredictionScoreType, PredictionSourceType]
 
+# Two-letter US territory codes that geolocation.find_admin1_region() can return
+# when country="USA" (kept in sync with US_COUNTRY_CODES_ALPHA_2_TO_ALPHA_3).
+US_TERRITORY_ADMIN1_CODES = frozenset({"AS", "GU", "MP", "PR", "UM", "VI"})
+
 
 def normalize_location_code(code: Optional[str]) -> Optional[str]:
     """Normalizes a country or admin1_region code to stripped uppercase.
@@ -97,7 +101,10 @@ def validate_geofence_location(
                 f"'{norm_country}' in the loaded geofence "
                 f"(no admin1_region rules exist for '{norm_country}')."
             )
-        if norm_region not in supported_regions:
+        is_us_territory = (
+            norm_country == "USA" and norm_region in US_TERRITORY_ADMIN1_CODES
+        )
+        if norm_region not in supported_regions and not is_us_territory:
             raise ValueError(
                 f"Region code '{norm_region}' is not supported for country "
                 f"'{norm_country}' in the loaded geofence."

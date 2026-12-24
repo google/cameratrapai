@@ -219,12 +219,23 @@ class SpeciesNetEnsemble:
     def validate_locations(
         self,
         locations: list[tuple[Optional[str], Optional[str]]],
+        filepaths: Optional[list[Optional[str]]] = None,
     ) -> None:
         """Validates a batch of (country, admin1_region) pairs against the geofence."""
         if not self.enable_geofence:
             return
-        for country, admin1_region in locations:
-            self.validate_location(country, admin1_region)
+        for idx, (country, admin1_region) in enumerate(locations):
+            try:
+                self.validate_location(country, admin1_region)
+            except ValueError as exc:
+                filepath = (
+                    filepaths[idx]
+                    if filepaths is not None and idx < len(filepaths)
+                    else None
+                )
+                if filepath:
+                    raise ValueError(f"{exc} (filepath: '{filepath}')") from exc
+                raise
 
     def combine(  # pylint: disable=too-many-positional-arguments
         self,

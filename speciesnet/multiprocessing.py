@@ -1614,16 +1614,23 @@ class SpeciesNet:
         admin1_region: Optional[str] = None,
     ) -> None:
         """Validates unique location codes against the loaded geofence."""
-        locations: set[tuple[Optional[str], Optional[str]]] = set()
+        location_to_filepath: dict[
+            tuple[Optional[str], Optional[str]], Optional[str]
+        ] = {}
         if country is not None or admin1_region is not None:
-            locations.add((country, admin1_region))
+            location_to_filepath[(country, admin1_region)] = None
         for instance in instances_dict["instances"]:
             inst_country = instance.get("country")
             inst_region = instance.get("admin1_region")
             if inst_country is not None or inst_region is not None:
-                locations.add((inst_country, inst_region))
-        if locations:
-            self.ensemble.validate_locations(list(locations))
+                key = (inst_country, inst_region)
+                if key not in location_to_filepath:
+                    location_to_filepath[key] = instance.get("filepath")
+        if location_to_filepath:
+            self.ensemble.validate_locations(
+                list(location_to_filepath.keys()),
+                list(location_to_filepath.values()),
+            )
 
     def predict(
         self,
