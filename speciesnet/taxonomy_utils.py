@@ -18,9 +18,47 @@ Provides functions for working with taxonomic labels, such as finding ancestors 
 specific levels and extracting full class strings.
 """
 
-from typing import Optional
+import os
+from typing import Optional, Union
 
 from speciesnet.constants import Classification
+
+# Handy type aliases.
+StrPath = Union[str, os.PathLike]
+
+
+def load_taxonomy_from_file(taxonomy_file: StrPath) -> dict[str, str]:
+    """Loads a taxonomy .txt file.
+
+    Args:
+        taxonomy_file:
+            Path to the taxonomy file, with one label per line.
+
+    Returns:
+        Dictionary mapping taxa (`class;order;family;genus;species`) to labels.
+    """
+
+    def _taxa_from_label(label: str) -> str:
+        return ";".join(label.split(";")[1:6])
+
+    # Create taxonomy map.
+    with open(taxonomy_file, mode="r", encoding="utf-8") as fp:
+        labels = [line.strip() for line in fp.readlines()]
+        taxonomy_map = {_taxa_from_label(label): label for label in labels}
+
+        for label in [
+            Classification.BLANK,
+            Classification.VEHICLE,
+            Classification.UNKNOWN,
+        ]:
+            taxa = _taxa_from_label(label)
+            if taxa in taxonomy_map:
+                del taxonomy_map[taxa]
+
+        for label in [Classification.HUMAN, Classification.ANIMAL]:
+            taxa = _taxa_from_label(label)
+            taxonomy_map[taxa] = label
+    return taxonomy_map
 
 
 def get_ancestor_at_level(

@@ -18,6 +18,7 @@ from typing import Callable, Optional
 
 from speciesnet.constants import Classification
 from speciesnet.constants import Detection
+from speciesnet.constants import ROLLUP_THRESHOLD
 
 PredictionLabelType = str
 PredictionScoreType = float
@@ -49,6 +50,8 @@ def combine_predictions(
         classifications_list:
             List of dicts containing classification results, one per detection.
             "classes" and "scores" are expected to be provided among the dict keys.
+            "rollup_scores" (total scores for all taxa above the species level) is
+            optional; without it, rollup is based on just the given classes.
         detections:
             List of detection results, one per classification. Each detection is
             expected to be a dict providing "label" and "conf" among its keys.
@@ -95,6 +98,7 @@ def combine_predictions(
 
         top_classification_class = classifications["classes"][0]
         top_classification_score = classifications["scores"][0]
+        rollup_scores = classifications.get("rollup_scores")
 
         if det_class == Detection.HUMAN:
             # Threshold #1a: high-confidence HUMAN detections.
@@ -185,9 +189,13 @@ def combine_predictions(
                         taxonomy_map=taxonomy_map,
                         geofence_map=geofence_map,
                         enable_geofence=enable_geofence,
+                        rollup_scores=rollup_scores,
                     )
                 # Threshold #4b: high-confidence ANIMAL classifications + mid-confidence
-                # ANIMAL detections.
+                # ANIMAL detections. This threshold can't be lower than
+                # `ROLLUP_THRESHOLD`: rollup scores below `ROLLUP_THRESHOLD` may have
+                # been left out, and geofencing needs all rollup scores that are at
+                # least as high as the top classification score.
                 elif (
                     top_classification_score > 0.65
                     and det_class == Detection.ANIMAL
@@ -201,6 +209,7 @@ def combine_predictions(
                         taxonomy_map=taxonomy_map,
                         geofence_map=geofence_map,
                         enable_geofence=enable_geofence,
+                        rollup_scores=rollup_scores,
                     )
 
         if prediction is None:
@@ -217,10 +226,11 @@ def combine_predictions(
                     "class",
                     "kingdom",
                 ],
-                non_blank_threshold=0.65,
+                non_blank_threshold=ROLLUP_THRESHOLD,
                 taxonomy_map=taxonomy_map,
                 geofence_map=geofence_map,
                 enable_geofence=enable_geofence,
+                rollup_scores=rollup_scores,
             )
             if rollup:
                 prediction, score, source = rollup

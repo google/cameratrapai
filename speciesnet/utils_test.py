@@ -452,6 +452,46 @@ class TestLoadPartialPredictions:
         yield filepath
         filepath.unlink()
 
+    # Verify that repeated labels are loaded as references to a single string, which
+    # saves a lot of memory for large files, without changing the loaded data.
+    def test_repeated_labels_are_shared(self, tmp_path) -> None:
+        detection = {
+            "category": "1",
+            "label": "animal",
+            "conf": 0.9,
+            "bbox": [0.1, 0.2, 0.3, 0.4],
+            "raw_classifications": {"classes": ["LION", "PUMA"], "scores": [0.6, 0.1]},
+            "rollup_scores": {"classes": ["FELIDAE", "LION"], "scores": [0.7, 0.6]},
+            "processed_classification": {
+                "class": "LION",
+                "score": 0.6,
+                "source": "classifier",
+            },
+        }
+        filepaths = ["a.jpg", "b.jpg"]
+        predictions = [{"filepath": fp, "detections": [detection]} for fp in filepaths]
+        predictions_json = tmp_path / "predictions.json"
+        predictions_json.write_text(
+            json.dumps({"predictions": predictions}), encoding="utf-8"
+        )
+
+        loaded, _ = load_partial_predictions(
+            predictions_json, [{"filepath": fp} for fp in filepaths]
+        )
+        assert list(loaded.values()) == predictions
+        det_a, det_b = (loaded[fp]["detections"][0] for fp in filepaths)
+        assert det_a["label"] is det_b["label"]
+        for field in ["raw_classifications", "rollup_scores"]:
+            for label_a, label_b in zip(
+                det_a[field]["classes"], det_b[field]["classes"]
+            ):
+                assert label_a is label_b
+        for field in ["class", "source"]:
+            assert (
+                det_a["processed_classification"][field]
+                is det_b["processed_classification"][field]
+            )
+
     # Verify that successful partial predictions are loaded and their images skipped,
     # failed ones are retried, and files with predictions for unknown images are
     # rejected.

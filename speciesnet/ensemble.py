@@ -26,14 +26,15 @@ from typing import Any, Callable, Optional
 from absl import logging
 from humanfriendly import format_timespan
 
-from speciesnet.constants import Classification
 from speciesnet.constants import DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
 from speciesnet.constants import Detection
 from speciesnet.constants import Failure
-from speciesnet.constants import NUM_CLASSIFICATIONS_FOR_ENSEMBLE
 from speciesnet.ensemble_prediction_combiner import combine_predictions
 from speciesnet.geofence_utils import geofence_animal_classification
 from speciesnet.geofence_utils import roll_up_labels_to_first_matching_level
+from speciesnet.rollup_utils import group_rollup_scores_by_level
+from speciesnet.rollup_utils import RollupIndex
+from speciesnet.taxonomy_utils import load_taxonomy_from_file
 from speciesnet.utils import ModelInfo
 from speciesnet.utils import whole_image_detection
 
@@ -103,32 +104,6 @@ def _check_matching_detections(
         )
 
 
-def _load_taxonomy_from_file(taxonomy_file):
-    """Loads the taxonomy .txt file into a dict."""
-
-    def _taxa_from_label(label: str) -> str:
-        return ";".join(label.split(";")[1:6])
-
-    # Create taxonomy map.
-    with open(taxonomy_file, mode="r", encoding="utf-8") as fp:
-        labels = [line.strip() for line in fp.readlines()]
-        taxonomy_map = {_taxa_from_label(label): label for label in labels}
-
-        for label in [
-            Classification.BLANK,
-            Classification.VEHICLE,
-            Classification.UNKNOWN,
-        ]:
-            taxa = _taxa_from_label(label)
-            if taxa in taxonomy_map:
-                del taxonomy_map[taxa]
-
-        for label in [Classification.HUMAN, Classification.ANIMAL]:
-            taxa = _taxa_from_label(label)
-            taxonomy_map[taxa] = label
-    return taxonomy_map
-
-
 class SpeciesNetEnsemble:
     """Ensemble component of SpeciesNet."""
 
@@ -163,6 +138,9 @@ class SpeciesNetEnsemble:
         self.enable_geofence = geofence
         self.taxonomy_map = self.load_taxonomy()
         self.geofence_map = self.load_geofence()
+        with open(self.model_info.classifier_labels, mode="r", encoding="utf-8") as fp:
+            classifier_labels = [line.strip() for line in fp.readlines()]
+        self.rollup_index = RollupIndex(classifier_labels, self.taxonomy_map)
         self.prediction_combiner = prediction_combiner
 
         end_time = time.time()
@@ -174,7 +152,7 @@ class SpeciesNetEnsemble:
     def load_taxonomy(self):
         """Loads the taxonomy from the model info."""
 
-        return _load_taxonomy_from_file(self.model_info.taxonomy)
+        return load_taxonomy_from_file(self.model_info.taxonomy)
 
     def load_geofence(self):
         """Loads the geofence map from the model info."""
@@ -182,6 +160,46 @@ class SpeciesNetEnsemble:
         with open(self.model_info.geofence, mode="r", encoding="utf-8") as fp:
             geofence_map = json.load(fp)
         return geofence_map
+
+    def _get_classifications_for_combiner(self, detection: dict) -> dict:
+        """Prepares the classifications of a detection for the prediction combiner.
+
+        Args:
+            detection:
+                Classified detection, as reported by the classifier.
+
+        Returns:
+            Dict with the "classes" and "scores" of the detection, along with
+            "rollup_scores" (a dict mapping taxonomic levels to dicts that map taxa to
+            total scores).
+
+        Raises:
+            RuntimeError:
+                If the detection has no rollup scores, i.e. if the classifier results
+                were written by an older version of SpeciesNet.
+        """
+
+        classifications = dict(detection["raw_classifications"])
+        rollup_scores = detection.get("rollup_scores")
+        if rollup_scores is None:
+            raise RuntimeError(
+                "Classifier results don't include rollup scores; they were probably "
+                "produced by an older version of SpeciesNet. Re-run the classifier "
+                "with the current version."
+            )
+        if isinstance(rollup_scores, dict):
+            # This is the compact format used by `run_model`, both in memory and in the
+            # output of classifier-only runs.
+            classifications["rollup_scores"] = group_rollup_scores_by_level(
+                rollup_scores
+            )
+        else:
+            # This is an array with the scores of all taxa, which is what the classifier
+            # returns by default.
+            classifications["rollup_scores"] = self.rollup_index.group_by_level(
+                rollup_scores
+            )
+        return classifications
 
     def combine(  # pylint: disable=too-many-positional-arguments
         self,
@@ -206,8 +224,8 @@ class SpeciesNetEnsemble:
                 Dict of classifier results, with keys given by the filepaths to ensemble
                 predictions for. Each result provides either "failures" or a list of
                 "detections", where classified detections have a "raw_classifications"
-                field. For whole-image classifiers, that list contains a single
-                whole-image pseudo-detection.
+                field and a "rollup_scores" field. For whole-image classifiers, that
+                list contains a single whole-image pseudo-detection.
             detector_results:
                 Dict of detector results, with keys given by the filepaths to ensemble
                 predictions for.
@@ -221,8 +239,7 @@ class SpeciesNetEnsemble:
             max_classifications_per_detection:
                 Number of top classes to report in the raw classifications of each
                 detection. If `None`, all available classes are reported. Processed
-                classifications are always computed from the top
-                `NUM_CLASSIFICATIONS_FOR_ENSEMBLE` classes, regardless of this value.
+                classifications don't depend on this value.
 
         Returns:
             List of ensembled predictions.
@@ -231,6 +248,8 @@ class SpeciesNetEnsemble:
             ValueError:
                 If the detections attached to the classifier results of an image don't
                 match the detections from the detector results for that image.
+            RuntimeError:
+                If the classifier results don't include rollup scores.
         """
 
         results = []
@@ -307,10 +326,7 @@ class SpeciesNetEnsemble:
             if pairs and output_detections is not None:
                 processed_classifications = self.prediction_combiner(
                     classifications_list=[
-                        _top_classes(
-                            output_detections[idx]["raw_classifications"],
-                            NUM_CLASSIFICATIONS_FOR_ENSEMBLE,
-                        )
+                        self._get_classifications_for_combiner(output_detections[idx])
                         for idx, _ in pairs
                     ],
                     detections=[det for _, det in pairs],
@@ -325,8 +341,10 @@ class SpeciesNetEnsemble:
                 for (idx, _), processed in zip(pairs, processed_classifications):
                     output_detections[idx]["processed_classification"] = processed
 
-            # Only report the requested number of top classes.
+            # Only report the requested number of top classes. Rollup scores are only
+            # needed to compute processed classifications, so they aren't reported.
             for det in output_detections or []:
+                det.pop("rollup_scores", None)
                 if "raw_classifications" in det:
                     det["raw_classifications"] = _top_classes(
                         det["raw_classifications"], max_classifications_per_detection
