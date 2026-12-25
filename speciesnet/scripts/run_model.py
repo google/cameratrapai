@@ -185,10 +185,9 @@ _MAX_CLASSIFICATIONS_PER_DETECTION = flags.DEFINE_integer(
     "max_classifications_per_detection",
     DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION,
     "Number of top classes to report in the raw classifications of each classified "
-    "detection. If < 0, all classes are reported. Processed classifications are always "
-    "computed from the top 5 classes, regardless of this value. In classifier-only "
-    "mode, at least the top 5 classes are reported, so that the ensemble can be run "
-    "later.",
+    "detection. If < 0, all classes are reported. Processed classifications don't "
+    "depend on this value. In classifier-only mode, rollup scores are also reported, "
+    "so that the ensemble can be run later.",
 )
 
 
@@ -269,7 +268,8 @@ def custom_combine_predictions_fn(
     Args:
         classifications_list:
             List of classification results, one per detection. "classes" and "scores"
-            are expected to be provided among the dict keys.
+            are expected to be provided among the dict keys. "rollup_scores" is also
+            provided if available.
         detections:
             List of detection results, one per classification. Each detection is
             expected to be a dict providing "label" and "conf" among its keys.

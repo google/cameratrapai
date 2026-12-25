@@ -36,6 +36,8 @@ import torchvision.transforms.functional as F
 from speciesnet.constants import Failure
 from speciesnet.constants import mps_inference_lock
 from speciesnet.constants import OUTPUT_NUM_DECIMALS
+from speciesnet.rollup_utils import RollupIndex
+from speciesnet.taxonomy_utils import load_taxonomy_from_file
 from speciesnet.utils import BBox
 from speciesnet.utils import ModelInfo
 from speciesnet.utils import PreprocessedImage
@@ -250,6 +252,12 @@ class SpeciesNetClassifier:
         with open(self.model_info.classifier_labels, mode="r", encoding="utf-8") as fp:
             self.labels = {idx: line.strip() for idx, line in enumerate(fp.readlines())}
 
+        # Used to compute the total score of each genus, family, order, etc.
+        self.rollup_index = RollupIndex(
+            list(self.labels.values()),
+            load_taxonomy_from_file(self.model_info.taxonomy),
+        )
+
         # Load optional target labels.
         if target_species_txt is not None:
             with open(target_species_txt, mode="r", encoding="utf-8") as fp:
@@ -365,6 +373,7 @@ class SpeciesNetClassifier:
         filepath: str,
         imgs: Optional[list[PreprocessedImage]],
         num_classes: Optional[int] = 5,
+        min_rollup_score: Optional[float] = None,
     ) -> dict[str, Any]:
         """Runs inference on the preprocessed crops of a given image.
 
@@ -379,6 +388,9 @@ class SpeciesNetClassifier:
             num_classes:
                 Number of top classes to report for each crop. If `None`, all classes
                 are reported.
+            min_rollup_score:
+                Controls how rollup scores are reported. See `batch_predict()` for
+                details.
 
         Returns:
             A dict containing either the top classifications for each of the given
@@ -386,13 +398,19 @@ class SpeciesNetClassifier:
             if no preprocessed image was provided.
         """
 
-        return self.batch_predict([filepath], [imgs], num_classes=num_classes)[0]
+        return self.batch_predict(
+            [filepath],
+            [imgs],
+            num_classes=num_classes,
+            min_rollup_score=min_rollup_score,
+        )[0]
 
     def batch_predict(
         self,
         filepaths: list[str],
         imgs_list: list[Optional[list[PreprocessedImage]]],
         num_classes: Optional[int] = 5,
+        min_rollup_score: Optional[float] = None,
     ) -> list[dict[str, Any]]:
         """Runs inference on a batch of preprocessed images.
 
@@ -408,12 +426,20 @@ class SpeciesNetClassifier:
             num_classes:
                 Number of top classes to report for each crop. If `None`, all classes
                 are reported.
+            min_rollup_score:
+                If `None`, the "rollup_scores" of each crop are reported as an array
+                with a value for every taxon, in the order of `self.rollup_index.taxa`.
+                Otherwise, they are reported in as a dict keys "classes" and "scores" (
+                both lists). This only affects how rollup scores are reported: they are
+                always computed from all classes.
 
         Returns:
             A list of dict results. Each dict result contains `classifications_list`
             with the top classifications for each corresponding crop image, in the same
             order as the crops (and in decreasing order of confidence scores for each
-            crop), or a failure message if no preprocessed image was provided.
+            crop), or a failure message if no preprocessed image was provided. Each
+            classification also includes "rollup_scores", i.e. the total score of each
+            taxon above the species level.
         """
 
         predictions = {}
@@ -458,21 +484,29 @@ class SpeciesNetClassifier:
                 torch.mps.empty_cache()
         logits = torch.cat(logits_list, dim=0)
         scores = torch.softmax(logits, dim=-1)
+        rollup_scores = self.rollup_index.compute(scores.numpy())
         num_labels = scores.shape[-1]
         k = num_labels if num_classes is None else min(num_classes, num_labels)
         scores, indices = torch.topk(scores, k=k, dim=-1)
 
-        for crop_idx, (filepath, scores_arr, indices_arr) in enumerate(
+        for crop_idx, (filepath, scores_arr, indices_arr, rollup_arr) in enumerate(
             zip(
                 inference_filepaths,
                 scores.numpy(),
                 indices.numpy(),
+                rollup_scores,
             )
         ):
 
             classification = {
                 "classes": [self.labels[idx] for idx in indices_arr],
                 "scores": scores_arr.tolist(),
+                "rollup_scores": (
+                    # Copy the array, so it doesn't keep the whole batch in memory.
+                    rollup_arr.copy()
+                    if min_rollup_score is None
+                    else self.rollup_index.to_dict(rollup_arr, min_rollup_score)
+                ),
             }
 
             if hasattr(self, "target_idx"):

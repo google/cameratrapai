@@ -126,6 +126,7 @@ def roll_up_labels_to_first_matching_level(  # pylint: disable=too-many-position
     taxonomy_map: dict,
     geofence_map: dict,
     enable_geofence: bool,
+    rollup_scores: Optional[dict[str, dict[str, float]]] = None,
 ) -> Optional[PredictionType]:
     """Rolls up prediction labels to the first taxonomy level above given threshold.
 
@@ -154,6 +155,12 @@ def roll_up_labels_to_first_matching_level(  # pylint: disable=too-many-position
             Dictionary mapping full class strings to geofence rules.
         enable_geofence:
             Whether geofencing is enabled.
+        rollup_scores:
+            Dict mapping each taxonomy level above "species" to a dict that maps taxa to
+            their total scores, computed from all classifier labels. If `None`, total
+            scores are computed from `labels` and `scores`, which underestimates them if
+            `labels` only contains the top few labels. Always computed from `labels` and
+            `scores` at the "species" level.
 
     Returns:
         A tuple of <label, score, prediction_source> describing the first taxonomy
@@ -187,14 +194,19 @@ def roll_up_labels_to_first_matching_level(  # pylint: disable=too-many-position
     # Accumulate scores at each taxonomy level and, if they pass the desired
     # threshold, return that rollup label.
     for taxonomy_level in target_taxonomy_levels:
-        accumulated_scores = {}
-        for label, score in zip(labels, scores):
-            rollup_label = get_ancestor_at_level(
-                label=label, taxonomy_level=taxonomy_level, taxonomy_map=taxonomy_map
-            )
-            if rollup_label:
-                new_score = accumulated_scores.get(rollup_label, 0.0) + score
-                accumulated_scores[rollup_label] = new_score
+        if rollup_scores is not None and taxonomy_level != "species":
+            accumulated_scores = rollup_scores[taxonomy_level]
+        else:
+            accumulated_scores = {}
+            for label, score in zip(labels, scores):
+                rollup_label = get_ancestor_at_level(
+                    label=label,
+                    taxonomy_level=taxonomy_level,
+                    taxonomy_map=taxonomy_map,
+                )
+                if rollup_label:
+                    new_score = accumulated_scores.get(rollup_label, 0.0) + score
+                    accumulated_scores[rollup_label] = new_score
 
         max_rollup_label = None
         max_rollup_score = 0.0
@@ -226,6 +238,7 @@ def geofence_animal_classification(
     taxonomy_map: dict,
     geofence_map: dict,
     enable_geofence: bool,
+    rollup_scores: Optional[dict[str, dict[str, float]]] = None,
 ) -> PredictionType:
     """Geofences animal prediction in a country or admin1_region.
 
@@ -249,6 +262,9 @@ def geofence_animal_classification(
             Dictionary mapping full class strings to geofence rules.
         enable_geofence:
             Whether geofencing is enabled.
+        rollup_scores:
+            Total scores for all taxa above the species level. See
+            `roll_up_labels_to_first_matching_level()` for details.
 
     Returns:
         A tuple of <label, score, prediction_source> describing the result of the
@@ -269,6 +285,7 @@ def geofence_animal_classification(
             taxonomy_map=taxonomy_map,
             geofence_map=geofence_map,
             enable_geofence=enable_geofence,
+            rollup_scores=rollup_scores,
         )
         if rollup:
             rollup_label, rollup_score, rollup_source = rollup

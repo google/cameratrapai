@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from io import BytesIO
 import json
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 import uuid
 
 from absl import logging
@@ -188,17 +188,50 @@ class BBox:
     height: float
 
 
-def load_json(filepath: StrPath) -> dict:
+def load_json(
+    filepath: StrPath, object_hook: Optional[Callable[[dict], Any]] = None
+) -> dict:
     """Loads a JSON file with UTF-8 encoding.
 
     Args:
         filepath: Path to the JSON file to load.
+        object_hook: Optional function to call on every dict in the file; its return
+            value is used instead of the dict.
 
     Returns:
         The loaded JSON data as a dictionary.
     """
     with open(filepath, mode="r", encoding="utf-8") as fp:
-        return json.load(fp)
+        return json.load(fp, object_hook=object_hook)
+
+
+def _make_label_sharing_hook() -> Callable[[dict], dict]:
+    """Creates a `load_json()` object hook that saves memory when loading predictions.
+
+    The JSON parser creates a new string for every label in a file. Prediction files
+    repeat the same few thousand labels for every detection, which adds up to gigabytes
+    for millions of images. This hook replaces repeated labels with references to a
+    single string. It has no impact on the content of the loaded data.
+
+    Returns:
+        A function to be used as the `object_hook` argument of `load_json()`.
+    """
+
+    shared: dict[str, str] = {}
+
+    def _hook(obj: dict) -> dict:
+        for field in ("class", "label", "source"):
+            value = obj.get(field)
+            if isinstance(value, str):
+                obj[field] = shared.setdefault(value, value)
+        classes = obj.get("classes")
+        if isinstance(classes, list):
+            obj["classes"] = [
+                shared.setdefault(c, c) if isinstance(c, str) else c for c in classes
+            ]
+        return obj
+
+    return _hook
 
 
 def limit_float_precision(obj: Any, num_decimals: int) -> Any:
@@ -483,7 +516,9 @@ def load_partial_predictions(
 
     partial_predictions = {}
     target_filepaths = {instance["filepath"] for instance in instances}
-    predictions_dict = load_json(predictions_json)
+    predictions_dict = load_json(
+        predictions_json, object_hook=_make_label_sharing_hook()
+    )
     for prediction in predictions_dict["predictions"]:
         filepath = prediction["filepath"]
         if filepath not in target_filepaths:
@@ -630,7 +665,8 @@ def build_classifier_result(
 
     Returns:
         A classifier result dict for the image, providing either "failures" or
-        "detections", where classified detections have a "raw_classifications" field.
+        "detections", where classified detections have a "raw_classifications" field and
+        (if reported by the classifier) a "rollup_scores" field.
 
     Raises:
         ValueError:
@@ -643,6 +679,15 @@ def build_classifier_result(
         return prediction
     classifications_list = prediction["classifications_list"]
 
+    # Splits one raw classification into the fields that are added to its detection.
+    def _classification_fields(classifications: dict) -> dict:
+        raw_classifications = dict(classifications)
+        rollup_scores = raw_classifications.pop("rollup_scores", None)
+        fields = {"raw_classifications": raw_classifications}
+        if rollup_scores is not None:
+            fields["rollup_scores"] = rollup_scores
+        return fields
+
     if whole_image:
         if len(classifications_list) != 1:
             raise ValueError(
@@ -654,7 +699,7 @@ def build_classifier_result(
             "detections": [
                 {
                     **whole_image_detection(),
-                    "raw_classifications": classifications_list[0],
+                    **_classification_fields(classifications_list[0]),
                 }
             ],
         }
@@ -668,5 +713,5 @@ def build_classifier_result(
         )
     result_detections = [dict(det) for det in detections]
     for idx, classifications in zip(classified_indices, classifications_list):
-        result_detections[idx]["raw_classifications"] = classifications
+        result_detections[idx].update(_classification_fields(classifications))
     return {"filepath": filepath, "detections": result_detections}

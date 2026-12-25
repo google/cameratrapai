@@ -24,8 +24,11 @@ from unittest import mock
 import numpy as np
 import pytest
 
+from speciesnet.constants import CLASSIFIER_ONLY_MIN_ROLLUP_SCORE
+from speciesnet.constants import DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
 from speciesnet.constants import Failure
 from speciesnet.constants import FORMAT_VERSION
+from speciesnet.constants import ROLLUP_THRESHOLD
 from speciesnet.ensemble import SpeciesNetEnsemble
 from speciesnet.ensemble_prediction_combiner import combine_predictions
 from speciesnet.multiprocessing import _run_detector
@@ -284,8 +287,11 @@ class TestEndToEnd:
             for idx, det in enumerate(detections):
                 if idx in classified:
                     raw = det["raw_classifications"]
-                    assert len(raw["classes"]) == 2
-                    assert len(raw["scores"]) == 2
+                    assert (
+                        len(raw["classes"])
+                        == len(raw["scores"])
+                        == DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
+                    )
                     assert raw["scores"] == sorted(raw["scores"], reverse=True)
                     assert set(det["processed_classification"]) == {
                         "class",
@@ -295,6 +301,8 @@ class TestEndToEnd:
                 else:
                     assert "raw_classifications" not in det
                     assert "processed_classification" not in det
+                # Rollup scores are only reported by classifier-only runs.
+                assert "rollup_scores" not in det
 
     # Verify that images with several animals/people get the right class for each
     # classified detection.
@@ -361,7 +369,7 @@ class TestEndToEnd:
             assert "raw_classifications" in capped["detections"][0]
 
         # The number of reported classes doesn't affect processed classifications.
-        for max_classifications in [1, 5, 10, None]:
+        for max_classifications in [0, 1, 2, 5, 10, None]:
             prediction = _predict(max_classifications_per_detection=max_classifications)
             det = prediction["detections"][0]
             if max_classifications is None:
@@ -386,11 +394,24 @@ class TestEndToEnd:
         )
         assert detections_dict and classifications_dict
 
-        # Classifier-only output keeps enough classes to run the ensemble later.
+        # Make sure classifier-only output can be written to (and read from) a file.
+        classifications_dict = json.loads(json.dumps(classifications_dict))
+
+        # Classifier-only output includes what is needed to run the ensemble later.
         for prediction in classifications_dict["predictions"]:
             for det in prediction.get("detections", []):
                 if "raw_classifications" in det:
-                    assert len(det["raw_classifications"]["classes"]) == 5
+                    assert len(det["raw_classifications"]["classes"]) == (
+                        DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
+                    )
+                    rollup_scores = det["rollup_scores"]["scores"]
+                    assert len(rollup_scores) == len(det["rollup_scores"]["classes"])
+                    assert rollup_scores == sorted(rollup_scores, reverse=True)
+                    assert min(rollup_scores, default=1.0) >= (
+                        CLASSIFIER_ONLY_MIN_ROLLUP_SCORE
+                    )
+                else:
+                    assert "rollup_scores" not in det
 
         ensemble_dict = model.ensemble_from_past_runs(
             instances_dict=instances_dict,
@@ -424,8 +445,12 @@ class TestDetectorErrorHandling:
 
         # Fake classifier: gives every crop the same class, or reports a failure for
         # images whose preprocessing failed.
-        def _batch_predict(filepaths, imgs_list, num_classes=None):
+        def _batch_predict(
+            filepaths, imgs_list, num_classes=None, min_rollup_score=None
+        ):
             del num_classes
+            # Full runs only keep the rollup scores that the ensemble can use.
+            assert min_rollup_score == ROLLUP_THRESHOLD
             outputs = []
             for fp, imgs in zip(filepaths, imgs_list):
                 if imgs is None:
@@ -437,7 +462,11 @@ class TestDetectorErrorHandling:
                         {
                             "filepath": fp,
                             "classifications_list": [
-                                {"classes": [PLAINS_ZEBRA], "scores": [0.95]}
+                                {
+                                    "classes": [PLAINS_ZEBRA],
+                                    "scores": [0.95],
+                                    "rollup_scores": {"classes": [], "scores": []},
+                                }
                                 for _ in imgs
                             ],
                         }

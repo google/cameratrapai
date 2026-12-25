@@ -37,10 +37,11 @@ from absl import logging
 from tqdm import tqdm
 
 from speciesnet.classifier import SpeciesNetClassifier
+from speciesnet.constants import CLASSIFIER_ONLY_MIN_ROLLUP_SCORE
 from speciesnet.constants import DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
 from speciesnet.constants import DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
 from speciesnet.constants import Failure
-from speciesnet.constants import NUM_CLASSIFICATIONS_FOR_ENSEMBLE
+from speciesnet.constants import ROLLUP_THRESHOLD
 from speciesnet.detector import SpeciesNetDetector
 from speciesnet.ensemble import SpeciesNetEnsemble
 from speciesnet.ensemble_prediction_combiner import combine_predictions
@@ -70,8 +71,8 @@ def _num_classes_to_compute(
 ) -> Optional[int]:
     """Returns how many top classes the classifier should report for each crop.
 
-    The ensemble always needs the top `NUM_CLASSIFICATIONS_FOR_ENSEMBLE` classes, even
-    if fewer classes are reported in the output.
+    This is the number of classes reported in the output, but at least one, since the
+    ensemble always needs the top class.
 
     Args:
         max_classifications_per_detection:
@@ -83,7 +84,7 @@ def _num_classes_to_compute(
 
     if max_classifications_per_detection is None:
         return None
-    return max(max_classifications_per_detection, NUM_CLASSIFICATIONS_FOR_ENSEMBLE)
+    return max(max_classifications_per_detection, 1)
 
 
 # Register SpeciesNet model components with the SyncManager to be able to safely share
@@ -354,6 +355,7 @@ def _run_classifier(  # pylint: disable=too-many-positional-arguments
     batch_size: int,
     whole_image: bool,
     num_classes: Optional[int],
+    min_rollup_score: float,
 ) -> None:
     """Runs classifier inference.
 
@@ -374,12 +376,16 @@ def _run_classifier(  # pylint: disable=too-many-positional-arguments
             Whether the classifier is a whole-image classifier.
         num_classes:
             Number of top classes to report for each crop, or `None` for all.
+        min_rollup_score:
+            Leave out rollup scores below this value.
     """
 
     input_tuples = [input_queue.get() for _ in range(batch_size)]
     filepaths = [t[0] for t in input_tuples]
     imgs = [t[1] for t in input_tuples]
-    predictions = classifier.batch_predict(filepaths, imgs, num_classes=num_classes)
+    predictions = classifier.batch_predict(
+        filepaths, imgs, num_classes=num_classes, min_rollup_score=min_rollup_score
+    )
     for (filepath, _, detections, indices), prediction in zip(
         input_tuples, predictions
     ):
@@ -840,7 +846,10 @@ class SpeciesNet:
             # Run classifier.
             classifier_results[filepath] = build_classifier_result(
                 self.classifier.predict(
-                    filepath, classifier_input, num_classes=num_classes
+                    filepath,
+                    classifier_input,
+                    num_classes=num_classes,
+                    min_rollup_score=ROLLUP_THRESHOLD,
                 ),
                 detections,
                 indices,
@@ -1071,7 +1080,9 @@ class SpeciesNet:
                 error_callback=_error_callback,
             )
 
-        # Run classifier inference asynchronously.
+        # Run classifier inference asynchronously. Results for all images are kept in
+        # memory until the end of the run; we pass ROLLUP_THRESHOLD so we only keep the
+        # rollup scores that the ensemble can use.
         num_classes = _num_classes_to_compute(max_classifications_per_detection)
         for batch_idx in range(num_batches):
             classifier_pool.apply_async(
@@ -1083,6 +1094,7 @@ class SpeciesNet:
                     (batch_size if batch_idx < num_batches - 1 else last_batch_size),
                     self.whole_image_classifier,
                     num_classes,
+                    ROLLUP_THRESHOLD,
                 ),
                 callback=lambda _: progress.update("classifier_predict"),
                 error_callback=_error_callback,
@@ -1279,9 +1291,8 @@ class SpeciesNet:
                 error_callback=_error_callback,
             )
 
-        # Run classifier. Classifier-only output keeps at least the top classes needed
-        # by the ensemble, so that ensembling it later gives the same results as a full
-        # run.
+        # Run classifier. Classifier-only output includes all non-negligible rollup
+        # scores, so that ensembling it later gives the same results as a full run.
         num_classes = _num_classes_to_compute(max_classifications_per_detection)
         for batch_idx in range(num_batches):
             classifier_pool.apply_async(
@@ -1293,6 +1304,7 @@ class SpeciesNet:
                     (batch_size if batch_idx < num_batches - 1 else last_batch_size),
                     self.whole_image_classifier,
                     num_classes,
+                    CLASSIFIER_ONLY_MIN_ROLLUP_SCORE,
                 ),
                 callback=lambda _: progress.update("classifier_predict"),
                 error_callback=_error_callback,

@@ -17,6 +17,7 @@
 
 import warnings
 
+import numpy as np
 import pytest
 
 from speciesnet.constants import Classification
@@ -228,6 +229,7 @@ class TestEnsemble:
                             "classes": ["X", "Y", "Z"],
                             "scores": [0.5, 0.3, 0.2],
                         },
+                        "rollup_scores": {"classes": [], "scores": []},
                     }
                 ],
             },
@@ -240,6 +242,7 @@ class TestEnsemble:
                             "classes": ["R", "S", "T"],
                             "scores": [0.7, 0.2, 0.1],
                         },
+                        "rollup_scores": {"classes": [], "scores": []},
                     }
                 ],
             },
@@ -254,6 +257,7 @@ class TestEnsemble:
                             "target_classes": ["T1"],
                             "target_logits": [1.5],
                         },
+                        "rollup_scores": {"classes": [], "scores": []},
                     },
                     low_conf_det,
                 ],
@@ -267,6 +271,7 @@ class TestEnsemble:
                             "classes": ["W", "V", "U"],
                             "scores": [0.6, 0.3, 0.1],
                         },
+                        "rollup_scores": {"classes": [], "scores": []},
                     }
                 ],
             },
@@ -331,6 +336,7 @@ class TestEnsemble:
             detector_results,
             geolocation_results,
             partial_predictions,
+            max_classifications_per_detection=2,
         ) == [
             {
                 "filepath": "a.jpg",
@@ -437,6 +443,7 @@ class TestEnsemble:
                             "classes": ["A", "B", "C"],
                             "scores": [0.6, 0.3, 0.1],
                         },
+                        "rollup_scores": {"classes": [], "scores": []},
                     }
                 ],
             }
@@ -560,7 +567,11 @@ class TestEnsemble:
             },
         ]
         classified_detections = [
-            {**det, "raw_classifications": raw}
+            {
+                **det,
+                "raw_classifications": raw,
+                "rollup_scores": {"classes": [], "scores": []},
+            }
             for det, raw in zip(detections, raw_classifications)
         ] + detections[len(raw_classifications) :]
 
@@ -573,6 +584,7 @@ class TestEnsemble:
                 filepath: {"filepath": filepath, "detections": detections}
             },
             geolocation_results={filepath: {"country": "USA"}},
+            max_classifications_per_detection=2,
         )[0]
         output_detections = res["detections"]
 
@@ -590,11 +602,46 @@ class TestEnsemble:
         assert processed[3] is None
         assert "raw_classifications" not in output_detections[3]
 
-        # Raw classifications are limited to the default top-2 classes.
+        # Raw classifications are limited to the requested number of classes.
         assert output_detections[0]["raw_classifications"]["classes"] == [
             HUMAN,
             Classification.BLANK,
         ]
+
+    # Verify that combine() uses rollup scores in both of the formats it accepts,
+    # doesn't report them, and rejects older classifier results that don't include them.
+    def test_combine_rollup_scores(self, ensemble) -> None:
+        det = {"category": "1", "label": "animal", "conf": 0.9, "bbox": [0, 0, 1, 1]}
+        raw = {"classes": [LION, BROWN_BEAR], "scores": [0.2, 0.1]}
+        scores = np.zeros(len(ensemble.rollup_index.taxa), dtype=np.float32)
+        scores[ensemble.rollup_index.taxa.index(CARNIVORA_ORDER)] = 0.7
+        in_memory = {"raw_classifications": raw, "rollup_scores": scores}
+        from_file = {
+            "raw_classifications": raw,
+            "rollup_scores": {"classes": [CARNIVORA_ORDER], "scores": [0.7]},
+        }
+
+        def _combine(fields: dict) -> dict:
+            return ensemble.combine(
+                filepaths=["a.jpg"],
+                classifier_results={
+                    "a.jpg": {"filepath": "a.jpg", "detections": [{**det, **fields}]}
+                },
+                detector_results={"a.jpg": {"filepath": "a.jpg", "detections": [det]}},
+                geolocation_results={"a.jpg": {}},
+            )[0]["detections"][0]
+
+        for fields in [in_memory, from_file]:
+            result = _combine(fields)
+            assert "rollup_scores" not in result
+            assert result["processed_classification"] == {
+                "class": CARNIVORA_ORDER,
+                "score": pytest.approx(0.7),
+                "source": "classifier+rollup_to_order",
+            }
+
+        with pytest.raises(RuntimeError, match="older version"):
+            _combine({"raw_classifications": raw})
 
     # Verify that the taxonomy map handles the special labels correctly (classifier
     # labels whose ancestors are missing from it only produce a warning).

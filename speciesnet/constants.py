@@ -15,13 +15,14 @@
 """Useful constants."""
 
 __all__ = [
+    "CLASSIFIER_ONLY_MIN_ROLLUP_SCORE",
     "Classification",
     "DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION",
     "DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION",
     "Detection",
     "FORMAT_VERSION",
-    "NUM_CLASSIFICATIONS_FOR_ENSEMBLE",
     "OUTPUT_NUM_DECIMALS",
+    "ROLLUP_THRESHOLD",
     "mps_inference_lock",
 ]
 
@@ -38,12 +39,34 @@ FORMAT_VERSION = "20261015"
 # classifier (unless the maximum number of classifications per image is reached).
 DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION = 0.1
 
-# Number of top classes to report in the raw classifications of each detection.
+# Number of top classes to report in the raw classifications of each detection. This has
+# no impact on processed classifications: the ensemble only uses the top class, along
+# with rollup scores that are computed from all classes.
 DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION = 2
 
-# Number of top classes the ensemble uses to compute processed classifications,
-# independently of how many classes are reported in the output.
-NUM_CLASSIFICATIONS_FOR_ENSEMBLE = 5
+# When the top class isn't confident enough, the ensemble rolls predictions up to the
+# first taxonomic level (genus, family, order, class, kingdom) where a taxon has a total
+# score above this threshold.
+#
+# To save memory, runs that include both the classifier and the ensemble only keep
+# rollup scores of at least this value. That has no impact on predictions, because lower
+# rollup scores are never used: geofencing also uses rollup scores, but only for animals
+# whose top class has a score above this value (see `combine_predictions()`), and it
+# only rolls up to taxa that score at least as high as the top class.
+ROLLUP_THRESHOLD = 0.65
+
+# Smallest rollup score written to the output of classifier-only runs.
+#
+# This only matters for classifier-only runs (e.g. run_model --classifier_only).
+# Classifier-only output includes a "rollup_scores" field, with the total score of each
+# genus, family, order, class, etc., so that the ensemble can be run later, as a
+# separate step. This constant just keeps those files small, by leaving out negligible
+# totals.
+#
+# Even for classifier-only runs, this value has no impact on predictions, as long as
+# it's lower than ROLLUP_THRESHOLD: scores are added up over all classes *before* small
+# totals are left out, and rollup only ever uses totals above ROLLUP_THRESHOLD.
+CLASSIFIER_ONLY_MIN_ROLLUP_SCORE = 0.01
 
 # Number of decimal places to which floating-point values (e.g. scores and bounding
 # box coordinates) are rounded when predictions are written to file. Bounding box
