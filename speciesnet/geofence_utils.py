@@ -62,11 +62,16 @@ def should_geofence_animal_classification(
     if not enable_geofence:
         return False
 
+    if country is not None:
+        country = country.upper().strip()
+    if admin1_region is not None:
+        admin1_region = admin1_region.upper().strip()
+
     # Do not geofence if country was not provided.
     if not country:
         return False
 
-    # We are only checking basic validity of the region codse here, we are
+    # We are only checking basic validity of the region codes here, we are
     # not confirming that they are valid countries/states.
     if len(country) != 3:
         raise ValueError(f"Invalid country code {country}")
@@ -79,7 +84,7 @@ def should_geofence_animal_classification(
     if full_class_string not in geofence_map:
         return False
 
-    # Check if we need to geofence based on "allow" rules.
+    # Check whether we need to geofence based on "allow" rules.
     allow_countries = geofence_map[full_class_string].get("allow")
     if allow_countries:
         if country not in allow_countries:
@@ -95,7 +100,7 @@ def should_geofence_animal_classification(
                 # Geofence when admin1_region was not explicitly allowed.
                 return True
 
-    # Check if we need to geofence based on "block" rules.
+    # Check whether we need to geofence based on "block" rules.
     block_countries = geofence_map[full_class_string].get("block")
     if block_countries:
         if country in block_countries:
@@ -138,7 +143,7 @@ def roll_up_labels_to_first_matching_level(  # pylint: disable=too-many-position
             with prediction. Optional.
         target_taxonomy_levels:
             Ordered list of taxonomy levels at which to roll up classification
-            labels and check if the cumulative score passes the given threshold.
+            labels and check whether the cumulative score passes the given threshold.
             Levels must be a subset of: "species", "genus", "family", "order",
             "class", "kingdom".
         non_blank_threshold:
