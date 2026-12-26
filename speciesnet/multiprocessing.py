@@ -27,6 +27,7 @@ __all__ = [
 import multiprocessing as mp
 from multiprocessing.managers import SyncManager
 from multiprocessing.pool import ThreadPool
+import os
 from pathlib import Path
 import queue
 import threading
@@ -40,6 +41,7 @@ from speciesnet.classifier import SpeciesNetClassifier
 from speciesnet.constants import CLASSIFIER_ONLY_MIN_ROLLUP_SCORE
 from speciesnet.constants import DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
 from speciesnet.constants import DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
+from speciesnet.constants import DEFAULT_MAX_MULTI_PROCESS_WORKERS
 from speciesnet.constants import Failure
 from speciesnet.constants import ROLLUP_THRESHOLD
 from speciesnet.detector import SpeciesNetDetector
@@ -85,6 +87,40 @@ def _num_classes_to_compute(
     if max_classifications_per_detection is None:
         return None
     return max(max_classifications_per_detection, 1)
+
+
+def _check_num_workers(num_workers: Optional[int]) -> None:
+    """Checks that a requested number of preprocessing/geolocation workers is valid.
+
+    Args:
+        num_workers:
+            Number of workers for image loading/preprocessing and geolocation (not for
+            inference), or `None` for the default.
+
+    Raises:
+        ValueError:
+            If the number of workers is less than 1.
+    """
+
+    if num_workers is not None and num_workers < 1:
+        raise ValueError(f"num_workers must be at least 1, got {num_workers}.")
+
+
+def _default_num_worker_processes() -> int:
+    """Returns the default number of preprocessing/geolocation worker processes.
+
+    Only used in multi-process mode. This is the number of logical CPUs, up to
+    `DEFAULT_MAX_MULTI_PROCESS_WORKERS`.
+
+    Returns:
+        Number of worker processes for image loading/preprocessing and geolocation (not
+        for inference).
+    """
+
+    # Python 3.13+ has process_cpu_count(), which only counts the CPUs available to this
+    # process. Pools use it for their default size, so we do the same.
+    cpu_count_fn = getattr(os, "process_cpu_count", os.cpu_count)
+    return min(cpu_count_fn() or 1, DEFAULT_MAX_MULTI_PROCESS_WORKERS)
 
 
 # Register SpeciesNet model components with the SyncManager to be able to safely share
@@ -634,6 +670,15 @@ class SpeciesNet:
     and classifier), classification only, detection only, or ensembling only tasks. It
     can also be run on a single thread, with multiple threads, or with multiple
     processes.
+
+    `predict()`, `classify()`, and `detect()` accept a `num_workers` argument, which is
+    the number of workers used for image loading/preprocessing and geolocation. It is
+    not the number of workers used for inference: the detector and the classifier always
+    run on one worker each. By default, multi-threaded mode uses one worker per logical
+    CPU, and multi-process mode does the same, but with at most
+    `DEFAULT_MAX_MULTI_PROCESS_WORKERS` workers, since each process needs a lot of
+    memory. If specified, `num_workers` is used as-is in both modes. It has no effect
+    in single-thread mode.
     """
 
     def __init__(
@@ -900,6 +945,7 @@ class SpeciesNet:
         new_dict_fn: Optional[Callable] = None,
         new_queue_fn: Optional[Callable] = None,
         new_rlock_fn: Optional[Callable] = None,
+        num_workers: Optional[int] = None,
         detection_threshold_for_classification: float = (
             DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
         ),
@@ -932,6 +978,9 @@ class SpeciesNet:
                 Callable that returns a queue.
              new_rlock_fn:
                 Callable that returns a thread/process lock.
+            num_workers:
+                Number of workers for image loading/preprocessing and geolocation (not
+                for inference), or `None` for one per logical CPU.
             detection_threshold_for_classification:
                 Minimum confidence score for a detection to be classified.
             max_classifications_per_image:
@@ -1008,9 +1057,9 @@ class SpeciesNet:
         )
 
         # Set up multiprocessing pools and queues.
-        common_pool = (
-            new_pool_fn()
-        )  # Limited by the number of logical CPUs on the machine.
+        common_pool = new_pool_fn(
+            num_workers
+        )  # Workers for everything but inference. `None` means one per logical CPU.
         detector_pool = new_pool_fn(1)  # One single worker to run detector inference.
         classifier_pool = new_pool_fn(
             1
@@ -1134,6 +1183,7 @@ class SpeciesNet:
         batch_size: int = 8,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
+        num_workers: Optional[int] = None,
         detection_threshold_for_classification: float = (
             DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
         ),
@@ -1152,6 +1202,7 @@ class SpeciesNet:
             new_dict_fn=dict,
             new_queue_fn=queue.Queue,
             new_rlock_fn=threading.RLock,
+            num_workers=num_workers,
             detection_threshold_for_classification=(
                 detection_threshold_for_classification
             ),
@@ -1165,6 +1216,7 @@ class SpeciesNet:
         batch_size: int = 8,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
+        num_workers: Optional[int] = None,
         detection_threshold_for_classification: float = (
             DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
         ),
@@ -1174,6 +1226,8 @@ class SpeciesNet:
         ] = DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION,
     ) -> Optional[dict]:
         assert self.manager is not None
+        if num_workers is None:
+            num_workers = _default_num_worker_processes()
         return self._predict_using_worker_pools(
             instances_dict,
             batch_size=batch_size,
@@ -1184,6 +1238,7 @@ class SpeciesNet:
             new_dict_fn=self.manager.dict,
             new_queue_fn=self.manager.Queue,
             new_rlock_fn=self.manager.RLock,
+            num_workers=num_workers,
             detection_threshold_for_classification=(
                 detection_threshold_for_classification
             ),
@@ -1202,6 +1257,7 @@ class SpeciesNet:
         new_dict_fn: Optional[Callable] = None,
         new_queue_fn: Optional[Callable] = None,
         new_rlock_fn: Optional[Callable] = None,
+        num_workers: Optional[int] = None,
         detection_threshold_for_classification: float = (
             DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
         ),
@@ -1259,9 +1315,9 @@ class SpeciesNet:
         )
 
         # Set up multiprocessing pools and queues.
-        common_pool = (
-            new_pool_fn()
-        )  # Limited by the number of logical CPUs on the machine.
+        common_pool = new_pool_fn(
+            num_workers
+        )  # Workers for everything but inference. `None` means one per logical CPU.
         classifier_pool = new_pool_fn(
             1
         )  # One single worker to run classifier inference.
@@ -1340,6 +1396,7 @@ class SpeciesNet:
         batch_size: int = 8,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
+        num_workers: Optional[int] = None,
         detection_threshold_for_classification: float = (
             DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
         ),
@@ -1358,6 +1415,7 @@ class SpeciesNet:
             new_dict_fn=dict,
             new_queue_fn=queue.Queue,
             new_rlock_fn=threading.RLock,
+            num_workers=num_workers,
             detection_threshold_for_classification=(
                 detection_threshold_for_classification
             ),
@@ -1372,6 +1430,7 @@ class SpeciesNet:
         batch_size: int = 8,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
+        num_workers: Optional[int] = None,
         detection_threshold_for_classification: float = (
             DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
         ),
@@ -1381,6 +1440,8 @@ class SpeciesNet:
         ] = DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION,
     ) -> Optional[dict]:
         assert self.manager is not None
+        if num_workers is None:
+            num_workers = _default_num_worker_processes()
         return self._classify_using_worker_pools(
             instances_dict,
             detections_dict=detections_dict,
@@ -1391,6 +1452,7 @@ class SpeciesNet:
             new_dict_fn=self.manager.dict,
             new_queue_fn=self.manager.Queue,
             new_rlock_fn=self.manager.RLock,
+            num_workers=num_workers,
             detection_threshold_for_classification=(
                 detection_threshold_for_classification
             ),
@@ -1407,6 +1469,7 @@ class SpeciesNet:
         new_dict_fn: Optional[Callable] = None,
         new_queue_fn: Optional[Callable] = None,
         new_rlock_fn: Optional[Callable] = None,
+        num_workers: Optional[int] = None,
     ) -> Optional[dict]:
         assert new_pool_fn is not None
         assert new_dict_fn is not None
@@ -1449,9 +1512,9 @@ class SpeciesNet:
         )
 
         # Set up multiprocessing pools and queues.
-        common_pool = (
-            new_pool_fn()
-        )  # Limited by the number of logical CPUs on the machine.
+        common_pool = new_pool_fn(
+            num_workers
+        )  # Workers for everything but inference. `None` means one per logical CPU.
         detector_pool = new_pool_fn(1)  # One single worker to run detector inference.
         detector_queue = new_queue_fn(
             64
@@ -1503,6 +1566,7 @@ class SpeciesNet:
         instances_dict: dict,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
+        num_workers: Optional[int] = None,
     ) -> Optional[dict]:
         return self._detect_using_worker_pools(
             instances_dict,
@@ -1512,6 +1576,7 @@ class SpeciesNet:
             new_dict_fn=dict,
             new_queue_fn=queue.Queue,
             new_rlock_fn=threading.RLock,
+            num_workers=num_workers,
         )
 
     def _detect_using_process_pools(
@@ -1519,8 +1584,11 @@ class SpeciesNet:
         instances_dict: dict,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
+        num_workers: Optional[int] = None,
     ) -> Optional[dict]:
         assert self.manager is not None
+        if num_workers is None:
+            num_workers = _default_num_worker_processes()
         return self._detect_using_worker_pools(
             instances_dict,
             progress_bars=progress_bars,
@@ -1529,6 +1597,7 @@ class SpeciesNet:
             new_dict_fn=self.manager.dict,
             new_queue_fn=self.manager.Queue,
             new_rlock_fn=self.manager.RLock,
+            num_workers=num_workers,
         )
 
     def _ensemble_using_single_thread(  # pylint: disable=too-many-positional-arguments
@@ -1633,6 +1702,9 @@ class SpeciesNet:
         run_mode: Literal[
             "single_thread", "multi_thread", "multi_process"
         ] = "multi_thread",
+        # Workers for image loading/preprocessing and geolocation, NOT for inference
+        # (see the class docstring).
+        num_workers: Optional[int] = None,
         batch_size: int = 8,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
@@ -1644,6 +1716,7 @@ class SpeciesNet:
             int
         ] = DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION,
     ) -> Optional[dict]:
+        _check_num_workers(num_workers)
         instances_dict = prepare_instances_dict(
             instances_dict,
             instances_json,
@@ -1671,6 +1744,7 @@ class SpeciesNet:
         elif run_mode == "multi_thread":
             return self._predict_using_thread_pools(
                 instances_dict,
+                num_workers=num_workers,
                 batch_size=batch_size,
                 progress_bars=progress_bars,
                 predictions_json=predictions_json,
@@ -1679,6 +1753,7 @@ class SpeciesNet:
         elif run_mode == "multi_process":
             return self._predict_using_process_pools(
                 instances_dict,
+                num_workers=num_workers,
                 batch_size=batch_size,
                 progress_bars=progress_bars,
                 predictions_json=predictions_json,
@@ -1700,6 +1775,9 @@ class SpeciesNet:
         admin1_region: Optional[str] = None,
         detections_dict: Optional[dict] = None,
         run_mode: Literal["multi_thread", "multi_process"] = "multi_thread",
+        # Workers for image loading/preprocessing and geolocation, NOT for inference
+        # (see the class docstring).
+        num_workers: Optional[int] = None,
         batch_size: int = 8,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
@@ -1711,6 +1789,7 @@ class SpeciesNet:
             int
         ] = DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION,
     ) -> Optional[dict]:
+        _check_num_workers(num_workers)
         instances_dict = prepare_instances_dict(
             instances_dict,
             instances_json,
@@ -1731,6 +1810,7 @@ class SpeciesNet:
         if run_mode == "multi_thread":
             return self._classify_using_thread_pools(
                 instances_dict,
+                num_workers=num_workers,
                 detections_dict=detections_dict,
                 batch_size=batch_size,
                 progress_bars=progress_bars,
@@ -1740,6 +1820,7 @@ class SpeciesNet:
         elif run_mode == "multi_process":
             return self._classify_using_process_pools(
                 instances_dict,
+                num_workers=num_workers,
                 detections_dict=detections_dict,
                 batch_size=batch_size,
                 progress_bars=progress_bars,
@@ -1761,9 +1842,13 @@ class SpeciesNet:
         country: Optional[str] = None,
         admin1_region: Optional[str] = None,
         run_mode: Literal["multi_thread", "multi_process"] = "multi_thread",
+        # Workers for image loading/preprocessing and geolocation, NOT for inference
+        # (see the class docstring).
+        num_workers: Optional[int] = None,
         progress_bars: bool = False,
         predictions_json: Optional[StrPath] = None,
     ) -> Optional[dict]:
+        _check_num_workers(num_workers)
         instances_dict = prepare_instances_dict(
             instances_dict,
             instances_json,
@@ -1777,12 +1862,14 @@ class SpeciesNet:
         if run_mode == "multi_thread":
             return self._detect_using_thread_pools(
                 instances_dict,
+                num_workers=num_workers,
                 progress_bars=progress_bars,
                 predictions_json=predictions_json,
             )
         elif run_mode == "multi_process":
             return self._detect_using_process_pools(
                 instances_dict,
+                num_workers=num_workers,
                 progress_bars=progress_bars,
                 predictions_json=predictions_json,
             )

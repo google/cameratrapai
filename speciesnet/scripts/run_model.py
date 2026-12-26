@@ -32,6 +32,7 @@ from speciesnet import only_one_true
 from speciesnet import SpeciesNet
 from speciesnet.constants import DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION
 from speciesnet.constants import DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
+from speciesnet.constants import DEFAULT_MAX_MULTI_PROCESS_WORKERS
 from speciesnet.utils import load_json
 from speciesnet.utils import load_partial_predictions
 from speciesnet.utils import prepare_instances_dict
@@ -123,6 +124,18 @@ _RUN_MODE = flags.DEFINE_enum(
     "multi_thread",
     ["multi_thread", "multi_process"],
     "Parallelism strategy.",
+)
+# This is the number of workers for preprocessing and geolocation, not for inference.
+_NUM_WORKERS = flags.DEFINE_integer(
+    "num_workers",
+    None,
+    "Number of workers (threads or processes, depending on --run_mode) for image "
+    "loading/preprocessing and geolocation. This is not the number of workers for "
+    "inference: the detector and the classifier always run on one worker each. If not "
+    "specified, --run_mode=multi_thread uses one worker per logical CPU, and "
+    "--run_mode=multi_process does the same, but with at most "
+    f"{DEFAULT_MAX_MULTI_PROCESS_WORKERS} workers. Has no effect with --ensemble_only.",
+    lower_bound=1,
 )
 _BATCH_SIZE = flags.DEFINE_integer(
     "batch_size",
@@ -518,6 +531,7 @@ def main(argv: list[str]) -> None:
             instances_dict=instances_dict,
             detections_dict=detections_dict,
             run_mode=run_mode,
+            num_workers=_NUM_WORKERS.value,
             batch_size=_BATCH_SIZE.value,
             progress_bars=_PROGRESS_BARS.value,
             predictions_json=_PREDICTIONS_JSON.value,
@@ -531,6 +545,7 @@ def main(argv: list[str]) -> None:
         predictions_dict = model.detect(
             instances_dict=instances_dict,
             run_mode=run_mode,
+            num_workers=_NUM_WORKERS.value,
             progress_bars=_PROGRESS_BARS.value,
             predictions_json=_PREDICTIONS_JSON.value,
         )
@@ -547,6 +562,7 @@ def main(argv: list[str]) -> None:
         predictions_dict = model.predict(
             instances_dict=instances_dict,
             run_mode=run_mode,
+            num_workers=_NUM_WORKERS.value,
             batch_size=_BATCH_SIZE.value,
             progress_bars=_PROGRESS_BARS.value,
             predictions_json=_PREDICTIONS_JSON.value,

@@ -19,6 +19,7 @@ __all__ = [
     "Classification",
     "DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION",
     "DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION",
+    "DEFAULT_MAX_MULTI_PROCESS_WORKERS",
     "Detection",
     "FORMAT_VERSION",
     "OUTPUT_NUM_DECIMALS",
@@ -43,6 +44,11 @@ DEFAULT_DETECTION_THRESHOLD_FOR_CLASSIFICATION = 0.1
 # no impact on processed classifications: the ensemble only uses the top class, along
 # with rollup scores that are computed from all classes.
 DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION = 2
+
+# Default limit on the number of worker processes used for image loading/preprocessing
+# and geolocation in multi-process mode.  This has nothing to do with inference: the
+# detector and the classifier always have one worker each.
+DEFAULT_MAX_MULTI_PROCESS_WORKERS = 4
 
 # When the top class isn't confident enough, the ensemble rolls predictions up to the
 # first taxonomic level (genus, family, order, class, kingdom) where a taxon has a total

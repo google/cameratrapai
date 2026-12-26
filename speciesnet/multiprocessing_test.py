@@ -26,6 +26,7 @@ import pytest
 
 from speciesnet.constants import CLASSIFIER_ONLY_MIN_ROLLUP_SCORE
 from speciesnet.constants import DEFAULT_MAX_CLASSIFICATIONS_PER_DETECTION
+from speciesnet.constants import DEFAULT_MAX_MULTI_PROCESS_WORKERS
 from speciesnet.constants import Failure
 from speciesnet.constants import FORMAT_VERSION
 from speciesnet.constants import ROLLUP_THRESHOLD
@@ -639,3 +640,92 @@ class TestDetectorErrorHandling:
                 "score": 0.95,
                 "source": "classifier",
             }
+
+
+class TestNumWorkers:
+    """Tests for the number of workers used for preprocessing and geolocation."""
+
+    # Runs a SpeciesNet method on zero images with fake pools and no model files, and
+    # returns the sizes of the pools it creates, in order. The first pool is the one for
+    # preprocessing and geolocation, the others are for inference.
+    def _pool_sizes(self, monkeypatch, method: str, run_mode: str, **kwargs) -> list:
+        thread_pool_fn = mock.MagicMock()
+        process_pool_fn = mock.MagicMock()
+        monkeypatch.setattr("speciesnet.multiprocessing.ThreadPool", thread_pool_fn)
+        monkeypatch.setattr("speciesnet.multiprocessing.mp.Pool", process_pool_fn)
+
+        model = SpeciesNet.__new__(SpeciesNet)
+        model.manager = mock.MagicMock()
+        model.manager.list.side_effect = list
+        model.manager.dict.side_effect = dict
+        model.whole_image_classifier = False
+        model.classifier = mock.MagicMock()
+        model.detector = mock.MagicMock()
+        model.ensemble = mock.MagicMock()
+        model.ensemble.combine.return_value = []
+        getattr(model, method)(
+            instances_dict={"instances": []}, run_mode=run_mode, **kwargs
+        )
+
+        used, unused = thread_pool_fn, process_pool_fn
+        if run_mode == "multi_process":
+            used, unused = unused, used
+        unused.assert_not_called()
+        return [call.args[0] for call in used.call_args_list]
+
+    # Sets the number of logical CPUs, for all Python versions.
+    def _set_cpu_count(self, monkeypatch, cpu_count: Optional[int]) -> None:
+        for name in ["cpu_count", "process_cpu_count"]:
+            monkeypatch.setattr(
+                f"speciesnet.multiprocessing.os.{name}",
+                lambda: cpu_count,
+                raising=False,
+            )
+
+    # Verify that by default, multi-process mode uses one worker per CPU up to the
+    # limit, and that inference always gets one worker per model.
+    @pytest.mark.parametrize("method", ["predict", "classify", "detect"])
+    @pytest.mark.parametrize(
+        "cpu_count,expected",
+        [
+            (None, 1),
+            (2, 2),
+            (64, DEFAULT_MAX_MULTI_PROCESS_WORKERS),
+        ],
+    )
+    def test_multi_process_default(
+        self, monkeypatch, method, cpu_count, expected
+    ) -> None:
+        self._set_cpu_count(monkeypatch, cpu_count)
+        num_workers, *inference = self._pool_sizes(monkeypatch, method, "multi_process")
+        assert num_workers == expected
+        assert inference == [1] * (2 if method == "predict" else 1)
+
+    # Verify that by default, multi-thread mode isn't limited (`None` lets the pool use
+    # one worker per CPU).
+    @pytest.mark.parametrize("method", ["predict", "classify", "detect"])
+    def test_multi_thread_default(self, monkeypatch, method) -> None:
+        num_workers, *inference = self._pool_sizes(monkeypatch, method, "multi_thread")
+        assert num_workers is None
+        assert inference == [1] * (2 if method == "predict" else 1)
+
+    # Verify that an explicit number of workers is used as is in both modes, even above
+    # the default limit, without changing the number of inference workers.
+    @pytest.mark.parametrize("method", ["predict", "classify", "detect"])
+    @pytest.mark.parametrize("run_mode", ["multi_thread", "multi_process"])
+    @pytest.mark.parametrize("requested", [1, DEFAULT_MAX_MULTI_PROCESS_WORKERS + 3])
+    def test_explicit(self, monkeypatch, method, run_mode, requested) -> None:
+        num_workers, *inference = self._pool_sizes(
+            monkeypatch, method, run_mode, num_workers=requested
+        )
+        assert num_workers == requested
+        assert inference == [1] * (2 if method == "predict" else 1)
+
+    # Verify that invalid numbers of workers are rejected.
+    @pytest.mark.parametrize("method", ["predict", "classify", "detect"])
+    @pytest.mark.parametrize("requested", [0, -1])
+    def test_invalid(self, monkeypatch, method, requested) -> None:
+        with pytest.raises(ValueError, match="num_workers"):
+            self._pool_sizes(
+                monkeypatch, method, "multi_process", num_workers=requested
+            )
