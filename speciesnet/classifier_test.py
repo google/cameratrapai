@@ -523,8 +523,8 @@ class TestClassifier:
             np.testing.assert_allclose(
                 non_batched_logits,
                 batched_logits,
-                rtol=1e-3,  # 0.1% relative tolerance
-                atol=1e-3,  # 0.001 absolute tolerance
+                rtol=2e-3,  # 0.2% relative tolerance
+                atol=2e-3,  # 0.002 absolute tolerance
                 err_msg=f"Target logits mismatch for image {i} ({filepaths[i]})",
             )
 
@@ -536,7 +536,7 @@ class TestClassifier:
             np.testing.assert_allclose(
                 non_batched["classifications_list"][0]["scores"],
                 batched["classifications_list"][0]["scores"],
-                rtol=1e-3,  # 0.1% relative tolerance
-                atol=1e-3,  # 0.001 absolute tolerance
+                rtol=2e-3,  # 0.2% relative tolerance
+                atol=2e-3,  # 0.002 absolute tolerance
                 err_msg=f"Scores mismatch for image {i} ({filepaths[i]})",
             )

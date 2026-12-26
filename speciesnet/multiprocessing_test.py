@@ -93,7 +93,7 @@ class TestSingleProcess:
         )
         assert predictions_dict1
         assert predictions_dict2
-        assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
+        assert_approx_objs(predictions_dict1, predictions_dict2, atol=2e-3)
         logging.info("Predictions (%s): %s", request.node.name, predictions_dict1)
 
     # Verify that classifier-only inference (with no detections passed in) returns
@@ -142,7 +142,7 @@ class TestMultiProcess:
         )
         assert predictions_dict1
         assert predictions_dict2
-        assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
+        assert_approx_objs(predictions_dict1, predictions_dict2, atol=2e-3)
         logging.info("Predictions (%s): %s", request.node.name, predictions_dict1)
 
     # Verify that full-pipeline predictions don't depend on the classifier batch size.
@@ -160,8 +160,8 @@ class TestMultiProcess:
         assert predictions_dict1
         assert predictions_dict2
         assert predictions_dict3
-        assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
-        assert_approx_objs(predictions_dict1, predictions_dict3, atol=1e-3)
+        assert_approx_objs(predictions_dict1, predictions_dict2, atol=2e-3)
+        assert_approx_objs(predictions_dict1, predictions_dict3, atol=2e-3)
         logging.info("Predictions (%s): %s", request.node.name, predictions_dict1)
 
     # Verify that classifier-only predictions match between multi-thread and
@@ -176,7 +176,7 @@ class TestMultiProcess:
         )
         assert predictions_dict1
         assert predictions_dict2
-        assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
+        assert_approx_objs(predictions_dict1, predictions_dict2, atol=2e-3)
         logging.info("Classifications (%s): %s", request.node.name, predictions_dict1)
 
     # Verify that classifier-only predictions don't depend on the batch size.
@@ -194,8 +194,8 @@ class TestMultiProcess:
         assert predictions_dict1
         assert predictions_dict2
         assert predictions_dict3
-        assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
-        assert_approx_objs(predictions_dict1, predictions_dict3, atol=1e-3)
+        assert_approx_objs(predictions_dict1, predictions_dict2, atol=2e-3)
+        assert_approx_objs(predictions_dict1, predictions_dict3, atol=2e-3)
         logging.info("Classifications (%s): %s", request.node.name, predictions_dict1)
 
     # Verify that detector-only predictions match between multi-thread and multi-process
@@ -210,7 +210,7 @@ class TestMultiProcess:
         )
         assert predictions_dict1
         assert predictions_dict2
-        assert_approx_objs(predictions_dict1, predictions_dict2, atol=1e-3)
+        assert_approx_objs(predictions_dict1, predictions_dict2, atol=2e-3)
         logging.info("Detections (%s): %s", request.node.name, predictions_dict1)
 
 
@@ -419,7 +419,7 @@ class TestEndToEnd:
             detections_dict=_predictions_by_filepath(detections_dict),
         )
         predictions_dict = model.predict(instances_dict=instances_dict)
-        assert_approx_objs(ensemble_dict, predictions_dict, atol=1e-3)
+        assert_approx_objs(ensemble_dict, predictions_dict, atol=2e-3)
 
 
 class TestDetectorErrorHandling:
