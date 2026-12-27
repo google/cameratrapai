@@ -88,7 +88,7 @@ You can use any [ISO 3166-1 alpha-3 three-letter country code](https://en.wikipe
 
 If your images are from the USA, you can also specify a state name using the two-letter state abbreviation, by adding, for example:
 
-`--admin1_region CA`
+`--state CA`
 
 ### Running SpeciesNet on videos
 

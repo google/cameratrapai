@@ -98,6 +98,7 @@ _ADMIN1_REGION = flags.DEFINE_string(
     "First-level administrative division (in ISO 3166-2 format, e.g. 'CA') to enforce on all "
     "instances.",
 )
+flags.DEFINE_alias("state", "admin1_region")
 _TARGET_SPECIES_TXT = flags.DEFINE_string(
     "target_species_txt",
     None,
